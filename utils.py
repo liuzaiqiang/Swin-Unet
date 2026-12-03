@@ -3,7 +3,6 @@ import torch
 from medpy import metric
 from scipy.ndimage import zoom
 import torch.nn as nn
-import SimpleITK as sitk
 
 
 class DiceLoss(nn.Module):
@@ -59,7 +58,7 @@ def calculate_metric_percase(pred, gt):
         return 0.0, float('nan')
 
 
-def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1):
+def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False):
     image, label = image.squeeze(0).cpu().detach().numpy(), label.squeeze(0).cpu().detach().numpy()
     if len(image.shape) == 3:
         prediction = np.zeros_like(label)
@@ -94,5 +93,23 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
         # 仅有数组而无物理坐标元数据，保存无损 NPZ，不伪造 NIfTI 空间信息。
         from pathlib import Path
         np.savez_compressed(Path(test_save_path) / (case + '.npz'), image=image, label=label, prediction=prediction)
-        return metric_list
+        if save_png and image.ndim == 3:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            import matplotlib.colors as mcolors
+            from segmentation_mask_overlay import overlay_masks
+            from project_paths import ORGAN_NAMES
+            # 沿用指定 EMCAD utils/utils.py 的颜色字典构造、alpha 和文件命名。
+            my_colors = ['red', 'darkorange', 'yellow', 'forestgreen', 'blue', 'purple', 'magenta', 'cyan', 'deeppink', 'chocolate', 'olive', 'deepskyblue', 'darkviolet']
+            cmaps = mcolors.CSS4_COLORS
+            cmap = {k: cmaps[k] for k in sorted(cmaps.keys()) if k in my_colors[:classes - 1]}
+            for index in range(image.shape[0]):
+                for name, slice_labels in (("gt", label[index]), ("pred", prediction[index])):
+                    masks = [slice_labels == i for i in range(1, classes)]
+                    fig = overlay_masks(image[index], masks, labels=list(ORGAN_NAMES), colors=cmap, mask_alpha=0.5)
+                    try:
+                        fig.savefig(Path(test_save_path) / f"{case}_{index}_{name}.png", bbox_inches="tight", dpi=300)
+                    finally:
+                        plt.close(fig)
     return metric_list

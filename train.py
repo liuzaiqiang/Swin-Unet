@@ -3,7 +3,7 @@ import os
 import random
 import json
 from pathlib import Path
-from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir
+from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir, manifest_hashes, sha256_file
 import numpy as np
 import torch
 import torch.backends.cudnn as cudnn
@@ -95,7 +95,10 @@ if __name__ == "__main__":
         args.base_lr *= args.batch_size / 24
     args.output_dir = reserve_run_dir(args)
     with open(os.path.join(args.output_dir, "config.json"), "w") as handle:
-        json.dump({"args": vars(args), "model_config_yaml": config.dump()}, handle, indent=2)
+        json.dump({"args": vars(args), "model_config_yaml": config.dump(),
+                   "manifest_sha256": manifest_hashes(args.list_dir),
+                   "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),
+                   "torch_version": str(torch.__version__), "cuda_version": torch.version.cuda}, handle, indent=2)
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
     net.load_from(config)
 

@@ -11,3 +11,8 @@ scipy
 h5py
 timm
 einops
+
+yacs
+PyYAML
+matplotlib
+segmentation-mask-overlay==0.3.4

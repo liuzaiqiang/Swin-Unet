@@ -41,3 +41,15 @@ def reserve_run_dir(args):
     run = base / stamp
     run.mkdir(parents=True, exist_ok=False)
     return str(run)
+
+def sha256_file(path):
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def manifest_hashes(list_dir):
+    return {name: sha256_file(Path(list_dir) / (name + ".txt"))
+            for name in ("train", "val", "test_vol")}

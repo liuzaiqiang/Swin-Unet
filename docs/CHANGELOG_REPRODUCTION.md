@@ -7,3 +7,5 @@
 - vision_transformer.py：修正 shape mismatch 日志，报告预训练映射并检查编码器/解码器匹配。
 - train.sh/test.sh：默认上四级，核心参数显式传递。
 以上属于静态修复，未动态验证；不是完整验收。核心网络文件未修改。
+
+第二轮：增设数据列表和权重 SHA256、训练配置快照测试恢复、病例 CSV、EMCAD overlay 同款可选 PNG。仅路径模块原 blob 四项隔离测试 PASS，新增动态流程 NOT RUN。

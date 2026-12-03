@@ -12,5 +12,7 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 默认严格加载 best_model.pth，禁止寻找其他 epoch 作为替代。
 opts=()
 if [[ -n "${CHECKPOINT:-}" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi
-# 旧参数名 is_savenii 保留兼容，当前实际保存无损 NPZ，未伪造 NIfTI spacing。
-exec "$PYTHON_BIN" test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --num_classes 9 --img_size 224 --is_savenii "${opts[@]}"
+# SAVE_PNG=1 时使用 EMCAD 同款 overlay 函数；默认仅保存无损预测避免磁盘开销。
+SAVE_PNG="${SAVE_PNG:-0}"
+if [[ "$SAVE_PNG" == 1 ]]; then opts+=(--save_png); elif [[ "$SAVE_PNG" != 0 ]]; then echo 'SAVE_PNG must be 0 or 1' >&2; exit 2; fi
+exec "$PYTHON_BIN" test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --num_classes 9 --img_size 224 --save_prediction "${opts[@]}"

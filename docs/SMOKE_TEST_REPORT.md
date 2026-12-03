@@ -15,3 +15,12 @@
 | ACDC | NOT RUN |
 | ColonDB | NOT RUN |
 最终状态：不得开展正式训练，需先验证并解决剩余问题。
+
+## 补充：路径模块隔离单元测试
+本地人工同步远程 project_paths.py，git hash-object 核对为 ee5c39815d9f7a4d72ddd47f55868e56861885dd（第一轮提交的准确 blob）。
+实际使用 tempfile.TemporaryDirectory 和模拟病例名运行：
+- PASS：无交叉的 train/val/test_vol。
+- PASS：同一病例不同切片进入训练和验证时抛出 ValueError。
+- PASS：缺失 val.txt 时抛出 FileNotFoundError。
+- PASS：两次 reserve_run_dir 创建不同目录，包含实际 lr、batch、epoch 等。
+第二轮仅追加 hash 函数，以上测试不覆盖新增代码；真实训练、可视化仍为 NOT RUN。

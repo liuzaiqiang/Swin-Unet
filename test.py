@@ -1,8 +1,11 @@
 from os.path import split
 from pathlib import Path
 from datetime import datetime
-from project_paths import SYNAPSE_ROOT, SYNAPSE_LIST, ORGAN_NAMES
+from project_paths import SYNAPSE_ROOT, SYNAPSE_LIST, ORGAN_NAMES, manifest_hashes
 import argparse
+import csv
+import json
+from yacs.config import CfgNode
 import logging
 import os
 import random
@@ -36,7 +39,8 @@ parser.add_argument('--max_epochs', type=int, default=150, help='maximum epoch n
 parser.add_argument('--batch_size', type=int, default=24,
                     help='batch_size per gpu')
 parser.add_argument('--img_size', type=int, default=224, help='input patch size of network input')
-parser.add_argument('--is_savenii', action="store_true", help='whether to save results during inference')
+parser.add_argument("--save_prediction", "--is_savenii", dest="is_savenii", action="store_true", help="save lossless NPZ arrays")
+parser.add_argument("--save_png", action="store_true", help="render PNG using the reference EMCAD overlay function")
 parser.add_argument('--test_save_dir', type=str, default='../predictions', help='saving prediction as nii!')
 parser.add_argument('--deterministic', type=int, default=1, help='whether use deterministic training')
 parser.add_argument('--base_lr', type=float, default=0.01, help='segmentation network learning rate')
@@ -71,7 +75,13 @@ args = parser.parse_args()
 if args.dataset != "Synapse" or args.num_classes != 9 or args.n_class not in (None, 9) or args.img_size != 224 or args.split_name != "test_vol":
     parser.error("Synapse test requires 9 classes, size 224, split test_vol")
 args.volume_path = args.root_path
-config = get_config(args)
+run_config = json.loads((Path(args.output_dir) / 'config.json').read_text())
+if run_config['manifest_sha256'] != manifest_hashes(args.list_dir):
+    raise RuntimeError('Manifest changed since training')
+config = CfgNode.load_cfg(run_config['model_config_yaml'])
+config.freeze()
+if config.DATA.IMG_SIZE != args.img_size or run_config['args']['num_classes'] != args.num_classes:
+    raise ValueError('Training/test model config mismatch')
 
 
 def inference(args, model, test_save_path=None):
@@ -80,6 +90,7 @@ def inference(args, model, test_save_path=None):
     logging.info("{} test iterations per epoch".format(len(testloader)))
     model.eval()
     metric_list = 0.0
+    rows = []
     for i_batch, sampled_batch in tqdm(enumerate(testloader)):
         # h, w = sampled_batch["image"].size()[2:]
         image, label, case_name = sampled_batch["image"], sampled_batch["label"], sampled_batch['case_name'][0]
@@ -87,10 +98,17 @@ def inference(args, model, test_save_path=None):
             case_name = split(case_name.split(",")[0])[-1]
         metric_i = test_single_volume(image, label, model, classes=args.num_classes,
                                       patch_size=[args.img_size, args.img_size],
-                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing)
+                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png)
+        for k, (dice, hd95) in enumerate(metric_i, 1):
+            rows.append((case_name, k, ORGAN_NAMES[k-1], dice, hd95))
         metric_list += np.array(metric_i)
         logging.info('idx %d case %s mean_dice %f mean_hd95 %f' % (
             i_batch, case_name, np.mean(metric_i, axis=0)[0], np.mean(metric_i, axis=0)[1]))
+    with open(Path(args.result_dir) / 'case_metrics.csv', 'w', newline='') as handle:
+        writer = csv.writer(handle)
+        writer.writerow(['case_id','class_id','organ','dice','hd95_grid_units'])
+        writer.writerows(rows)
+    logging.info('Undefined HD95 entries: %d/%d', sum(not np.isfinite(row[-1]) for row in rows), len(rows))
     metric_list = metric_list / len(db_test)
     for i in range(1, args.num_classes):
         logging.info('Mean class %d (%s) mean_dice %f mean_hd95 %f' % (i, ORGAN_NAMES[i - 1], metric_list[i - 1][0], metric_list[i - 1][1]))
@@ -127,13 +145,14 @@ if __name__ == "__main__":
 
     log_folder = os.path.join(args.output_dir, 'test', datetime.now().strftime('%Y%m%d%H%M%S%f'))
     os.makedirs(log_folder, exist_ok=False)
+    args.result_dir = log_folder
     logging.basicConfig(filename=log_folder + '/' + snapshot_name + ".log", level=logging.INFO,
                         format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
     logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
     logging.info(str(args))
     logging.info(snapshot_name)
 
-    if args.is_savenii:
+    if args.is_savenii or args.save_png:
         args.test_save_dir = os.path.join(log_folder, "predictions")
         test_save_path = args.test_save_dir
         os.makedirs(test_save_path, exist_ok=True)
