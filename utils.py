@@ -5,6 +5,7 @@ from scipy.ndimage import zoom
 import torch.nn as nn
 
 
+# 学习注释：可微 soft Dice 损失，使用概率与 one-hot 目标计算重叠；不等同于测试时离散掩膜的病例级 Dice。
 class DiceLoss(nn.Module):
     def __init__(self, n_classes):
         super(DiceLoss, self).__init__()
@@ -44,6 +45,7 @@ class DiceLoss(nn.Module):
         return loss / self.n_classes
 
 
+# 学习注释：二值器官评价：先将每个类别的预测和真值转成布尔掩膜，再用 MedPy 计算重叠及表面距离。空集合表面距离无定义，必须报告 NaN，不应将漏分伪装为零距离。
 def calculate_metric_percase(pred, gt):
     pred[pred > 0] = 1
     gt[gt > 0] = 1
@@ -58,6 +60,7 @@ def calculate_metric_percase(pred, gt):
         return 0.0, float('nan')
 
 
+# 学习注释：将完整三维病例拆为二维切片进行模型推理，再将预测恢复到原始空间尺寸并拼回三维数组。最终指标以病例三维掩膜为单位，而非先对每张切片求 Dice 再平均。
 def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False):
     image, label = image.squeeze(0).cpu().detach().numpy(), label.squeeze(0).cpu().detach().numpy()
     if len(image.shape) == 3:

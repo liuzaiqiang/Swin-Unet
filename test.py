@@ -90,6 +90,7 @@ if config.DATA.IMG_SIZE != args.img_size or run_config['args']['num_classes'] !=
     raise ValueError('Training/test model config mismatch')
 
 
+# 学习注释：对官方12例测试病例执行一次固定权重评价，并将每例每器官指标写入CSV。测试时严格加载已训练模型，不更新参数，不依据测试指标重新选择训练权重。
 def inference(args, model, test_save_path=None):
     db_test = Synapse_dataset(base_dir=args.volume_path, split=args.split_name, list_dir=args.list_dir)
     testloader = DataLoader(db_test, batch_size=1, shuffle=False, num_workers=1)

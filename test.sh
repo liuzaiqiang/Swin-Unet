@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
 # 必须显式传入已训练的唯一 Run 目录，防止自动选错权重。
 set -euo pipefail
+# 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
+# 参数详解（PYTHON_BIN）：实际执行训练、测试和轻量级路径预留的 Python 解释器，默认取当前 PATH 中的 python，所以启动任务之前应先 conda activate swin_unet。若服务器维护多个 Conda 环境，也可将此变量设为某个环境的 Python 绝对路径。不要将它指向 base 环境中的 Python，否则 torch、timm、numpy 等依赖可能加载错误。命令引用必须保持双引号，防止路径中空格产生参数截断。解释器能运行不等于 CUDA 可用；安装阶段仍需核对 torch 版本、CUDA runtime 及 GPU 的实际前后向。nohup 会继承启动时的环境变量和 PATH，退出 SSH 后不会重新激活其他 Conda 环境。
 PYTHON_BIN="${PYTHON_BIN:-python}"
+# 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
 RUN_DIR="${RUN_DIR:?Set RUN_DIR to exact training run directory}"
+# 参数详解（DATA_DIR）：实际数据目录，不是整个 data 根目录。训练脚本默认指向 Synapse/train_npz，其中每个 NPZ 是二维训练切片；测试脚本默认指向 Synapse/test_vol_h5，其中每个 H5 是一个完整病例的三维数组。两个目录不可互换，不能再次拼接 train_npz 或 test_vol_h5。默认从项目根目录向上四级后进入 data，和 EMCAD 共享同一份已预处理数据，无需复制。只有在服务器布局不同时才显式覆盖该值。读取过程必须保持原始图像与标签一一对应，不能修改公共文件。路径正确不代表病例划分正确，Python 还会核验官方病例名单、数组尺寸和标签范围。
 DATA_DIR="${DATA_DIR:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}"
+# 参数详解（LIST_DIR）：训练与测试使用的样本清单目录，包含 train.txt 和 test_vol.txt。它不是图像目录，也不是模型权重路径；清单中的病例或切片名称会被数据加载器与 DATA_DIR 拼接为具体文件名。当前恢复原作者的18例训练、12例测试协议，因此不再要求 val.txt，也不随机创建新的验证划分。程序将核对病例身份和清单哈希，避免训练与测试患者重叠或运行期间名单改变。不同模型做论文对比时应共享同一份清单，不要仅因为目录名称相同就假设划分相同。覆盖此参数后，必须确保两个列表仍属于官方18/12病例集合。
 LIST_DIR="${LIST_DIR:-$PROJECT_DIR/../../../../data/Synapse/lists/lists_Synapse}"
+# 参数详解（CFG）：YACS 网络结构配置文件路径。默认选择官方提供的 swin_tiny_patch4_window7_224_lite.yaml，里面定义 embedding dimension、窗口大小、编码器深度及注意力头数等。它与训练超参数不是同一个概念：优化器实际由 trainer.py 构造，YAML 中遗留的分类任务配置不一定生效。网络配置变化可能改变参数张量形状，使预训练或完整 checkpoint 无法严格加载。训练时会保存实际合并后的配置，正式测试从训练快照恢复网络结构，而不是根据测试脚本随意重建。切勿仅为了提高对比模型指标而改动配置；若有必要变更，须重新训练并记录版本。
 CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
+# 参数详解（CUDA_VISIBLE_DEVICES）：指定当前任务可见的物理 GPU 序号，默认0。对于双卡3090Ti服务器，可在启动前设为1使用第二张卡；Python 进程内部的 cuda:0 指的是可见列表中的第一张设备，不一定是物理编号0。该变量在导入 torch 之前设置并由 nohup 子进程继承。当前单卡训练接口不支持随意将两个编号传入后就声称使用多GPU分布式训练。使用 nvidia-smi 核对设备和显存占用，避免多个任务抢占同一张卡。显卡功率、驱动稳定性以及服务器重启不由该参数控制。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 默认严格加载 config.json 指定的最终轮次权重；不根据测试集指标挑选权重。
 opts=()
 if [[ -n "${CHECKPOINT:-}" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi
 # SAVE_PNG=1 时使用 EMCAD 同款 overlay 函数；默认仅保存无损预测避免磁盘开销。
+# 参数详解（SAVE_PNG）：是否额外生成彩色预测与真值叠加图片，0默认只保存无损NPZ，1使用与指定 EMCAD 分支相同的 overlay 函数、颜色字典、透明度和DPI。这个选项只控制磁盘输出，不应改变参与指标计算的类别掩膜。全病例逐切片绘制300DPI会消耗CPU时间和磁盘空间，若仅需要论文少数样本可先保存无损预测再离线渲染。应使用相同病例ID、切片ID及器官颜色比较各模型。绘图后必须关闭 Matplotlib figure，防止大量切片持续占用内存。不能为了美观额外修改预测边界。
 SAVE_PNG="${SAVE_PNG:-0}"
 if [[ "$SAVE_PNG" == 1 ]]; then opts+=(--save_png); elif [[ "$SAVE_PNG" != 0 ]]; then echo 'SAVE_PNG must be 0 or 1' >&2; exit 2; fi
 # 启动前校验训练目录和指定权重；每次测试都创建独立输出目录。
 command -v "$PYTHON_BIN" >/dev/null
+# 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
 RUN_DIR="$(cd -- "$RUN_DIR" && pwd)"
 [[ -f "$RUN_DIR/config.json" ]] || { echo "[ERROR] Missing config.json: $RUN_DIR" >&2; exit 1; }
 DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")"

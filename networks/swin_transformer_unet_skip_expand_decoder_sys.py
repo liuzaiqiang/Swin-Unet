@@ -5,6 +5,7 @@ from einops import rearrange
 from timm.models.layers import DropPath, to_2tuple, trunc_normal_
 
 
+# 学习注释：该类是当前公开源码中定义的专家门控前馈网络。应检查调用链而不是仅凭类名判断它是否属于模型：默认 SwinTransformerBlock 使用 Mlp，不能把这个额外定义的 MoE 类直接描述为原论文贡献。若自行改为使用该类，将改变参数量与训练行为，属于新模型实验。
 class MoEFFNGating(nn.Module):
     def __init__(self, dim, hidden_dim, num_experts):
         super(MoEFFNGating, self).__init__()
@@ -23,6 +24,7 @@ class MoEFFNGating(nn.Module):
         return outputs
 
 
+# 学习注释：Transformer 的逐 token 前馈网络，第一层线性变换扩展特征通道，经过 GELU 非线性和 Dropout 后，第二层线性变换恢复原通道数。与注意力不同，它不会在 token 位置之间直接交换信息。输入和输出最后一维保持一致才能进行残差相加。
 class Mlp(nn.Module):
     def __init__(self, in_features, hidden_features=None, out_features=None, act_layer=nn.GELU, drop=0.):
         super().__init__()
@@ -74,6 +76,7 @@ def window_reverse(windows, window_size, H, W):
     return x
 
 
+# 学习注释：窗口内多头自注意力。输入为每个窗口的 token 序列，QKV 线性映射后按 head 拆分，注意力矩阵描述窗口内部不同位置的关联。相对位置偏置在 softmax 前加入，移位窗口的 mask 阻止循环移位造成的虚假跨边界连接。
 class WindowAttention(nn.Module):
     r""" Window based multi-head self attention (W-MSA) module with relative position bias.
     It supports both of shifted and non-shifted window.
@@ -172,6 +175,7 @@ class WindowAttention(nn.Module):
         return flops
 
 
+# 学习注释：核心 Swin block，将 LayerNorm、窗口注意力和 MLP 以两条残差路径连接。相邻 block 交替采用普通窗口与移位窗口，扩大跨窗口信息传播范围而不直接构造全图注意力矩阵。输入序列长度必须与当前分辨率一致。
 class SwinTransformerBlock(nn.Module):
     r""" Swin Transformer Block.
 
@@ -300,6 +304,7 @@ class SwinTransformerBlock(nn.Module):
         return flops
 
 
+# 学习注释：编码器阶段之间的下采样。将相邻2×2 token 按通道拼接为4C，随后归一化与线性降维到2C，空间宽高各减半。它不是 MaxPooling；局部信息通过可训练线性映射压缩，后续需要跳连恢复空间细节。
 class PatchMerging(nn.Module):
     r""" Patch Merging Layer.
 
@@ -349,6 +354,7 @@ class PatchMerging(nn.Module):
         return flops
 
 
+# 学习注释：解码器2倍上采样模块。先对每个 token 做线性通道扩张，再通过重排把通道信息分配到更细的空间网格，最后归一化。与双线性插值不同，特征扩张包含可学习参数，但重排本身不增加可学习参数。
 class PatchExpand(nn.Module):
     def __init__(self, input_resolution, dim, dim_scale=2, norm_layer=nn.LayerNorm):
         super().__init__()
@@ -374,6 +380,7 @@ class PatchExpand(nn.Module):
         return x
 
 
+# 学习注释：最终4倍扩张模块，恢复 PatchEmbed 时降低的空间分辨率。对于224输入，最后阶段56×56的 token 网格被恢复到224×224。随后分割头将特征映射为每像素类别 logits，不在这里执行 argmax。
 class FinalPatchExpand_X4(nn.Module):
     def __init__(self, input_resolution, dim, dim_scale=4, norm_layer=nn.LayerNorm):
         super().__init__()
@@ -402,6 +409,7 @@ class FinalPatchExpand_X4(nn.Module):
         return x
 
 
+# 学习注释：编码器 stage 容器，依次执行多个 SwinTransformerBlock，普通窗口和移位窗口交替配置。若不是最后一个 stage，还通过 PatchMerging 进行下采样。use_checkpoint 可以通过重新计算部分前向来节省激活显存，但不是默认的训练优化。
 class BasicLayer(nn.Module):
     """ A basic Swin Transformer layer for one stage.
 
@@ -472,6 +480,7 @@ class BasicLayer(nn.Module):
         return flops
 
 
+# 学习注释：解码器 stage 容器，先执行相应深度的 Swin block，再按构造配置调用 PatchExpand。与编码器不同，其空间分辨率沿解码逐渐增大。源码实际深度由 depths 的反向索引控制，并非 YAML 的 DECODER_DEPTHS 独立字段。
 class BasicLayer_up(nn.Module):
     """ A basic Swin Transformer layer for one stage.
 
@@ -531,6 +540,7 @@ class BasicLayer_up(nn.Module):
         return x
 
 
+# 学习注释：将输入图像划分为不重叠的4×4 patch，并映射为96维 token。代码以 kernel_size=stride=patch_size 的卷积实现这一线性投影，所以论文所称纯 Transformer 并不表示实现中绝对不存在卷积算子。
 class PatchEmbed(nn.Module):
     r""" Image to Patch Embedding
 
@@ -579,6 +589,7 @@ class PatchEmbed(nn.Module):
         return flops
 
 
+# 学习注释：完整 U 形 Swin 分割网络。构造阶段建立 patch embedding、encoder、bottleneck、decoder、跳连通道投影和最终扩张及分割输出层。训练与测试共享该类，不允许为了对齐 EMCAD 改动其核心结构。
 class SwinTransformerSys(nn.Module):
     r""" Swin Transformer
         A PyTorch impl of : `Swin Transformer: Hierarchical Vision Transformer using Shifted Windows`  -

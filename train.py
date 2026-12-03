@@ -11,6 +11,7 @@ from networks.vision_transformer import SwinUnet as ViT_seg
 from trainer import trainer_synapse
 from config import get_config
 
+# 学习注释：命令行参数是训练入口的实际配置来源；部分原作者 YAML 字段来自分类项目，不一定参与训练。执行前检查数据集类别数与输入尺寸，合并网络配置并保存运行快照。
 parser = argparse.ArgumentParser()
 parser.add_argument('--root_path', type=str,
                     default=str(SYNAPSE_ROOT / 'train_npz'), help='root dir for data')

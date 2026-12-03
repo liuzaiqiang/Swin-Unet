@@ -26,6 +26,7 @@ def random_rotate(image, label):
     return image, label
 
 
+# 学习注释：数据增强同时作用于图像与标签；图像插值可用三次插值，离散类别标签必须使用最近邻，防止出现原数据不存在的类别。
 class RandomGenerator(object):
     def __init__(self, output_size, augment=True):
         self.output_size = output_size
@@ -48,6 +49,7 @@ class RandomGenerator(object):
         return sample
 
 
+# 学习注释：依据文本列表读取指定的NPZ或H5文件；不随机重新划分病例，不修改公共数据。读取后检查有限值、尺寸和标签编号，使用上下文管理器关闭文件。
 class Synapse_dataset(Dataset):
     def __init__(self, base_dir, list_dir, split, transform=None):
         self.transform = transform  # using transform in torch!

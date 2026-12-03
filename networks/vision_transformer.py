@@ -20,6 +20,7 @@ from .swin_transformer_unet_skip_expand_decoder_sys import SwinTransformerSys
 
 logger = logging.getLogger(__name__)
 
+# 学习注释：包装类将 YACS 的网络参数传入 SwinTransformerSys，负责将单通道 CT 重复成三通道、调用核心网络，并将分类预训练权重映射到对称解码器。这里不执行损失或概率归一化。
 class SwinUnet(nn.Module):
     def __init__(self, config, img_size=224, num_classes=21843, zero_head=False, vis=False):
         super(SwinUnet, self).__init__()
@@ -50,6 +51,7 @@ class SwinUnet(nn.Module):
         logits = self.swin_unet(x)
         return logits
 
+    # 学习注释：加载的是 ImageNet 分类预训练参数而非完整医学分割模型。encoder 对应层与 decoder 镜像层应核对键名和 shape；不匹配的分类头不能强行加载。测试时完整训练 checkpoint 则必须严格加载。
     def load_from(self, config):
         pretrained_path = config.MODEL.PRETRAIN_CKPT
         if pretrained_path is not None:

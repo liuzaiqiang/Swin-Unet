@@ -17,6 +17,7 @@ from tqdm import tqdm
 from utils import DiceLoss
 
 
+# 学习注释：训练器负责数据加载、优化器、损失、学习率衰减和 checkpoint。当前恢复2021作者18/12协议，不读取测试集做模型选择，使用预先固定的最后一轮作为评价权重。
 def trainer_synapse(args, model, snapshot_path):
     from datasets.dataset_synapse import Synapse_dataset, RandomGenerator
     logging.basicConfig(filename=snapshot_path + "/train.log", level=logging.INFO,
