@@ -37,7 +37,8 @@ if [[ "$SAVE_PNG" == 1 ]]; then opts+=(--save_png); elif [[ "$SAVE_PNG" != 0 ]];
 # 启动前校验训练目录和指定权重；每次测试都创建独立输出目录。
 command -v "$PYTHON_BIN" >/dev/null
 # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
-RUN_DIR="$(cd -- "$RUN_DIR" && pwd)" || { report_preflight_failure training_run "$RUN_DIR" "Cannot access training run directory"; exit 1; }
+REQUESTED_RUN_DIR="$RUN_DIR"
+RUN_DIR="$(cd -- "$REQUESTED_RUN_DIR" && pwd)" || { report_preflight_failure training_run "$REQUESTED_RUN_DIR" "Cannot access training run directory"; exit 1; }
 [[ -f "$RUN_DIR/config.json" ]] || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Missing training config"; exit 1; }
 DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")" || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Cannot read training config or resolve final checkpoint; inspect terminal traceback"; exit 1; }
 [[ -f "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" ]] || { report_preflight_failure checkpoint_deserialize "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" "Missing checkpoint"; exit 1; }
