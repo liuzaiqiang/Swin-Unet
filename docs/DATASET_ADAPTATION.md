@@ -1,0 +1,6 @@
+# 数据集适配
+仓库根目录上四级作为 SHARED_ROOT。Synapse 数据默认 data/Synapse/train_npz 和 test_vol_h5；列表默认 data/Synapse/lists/lists_Synapse。必须提供共同 train.txt、val.txt（从原训练病例按患者划分）、test_vol.txt。训练时检查病例 ID 交叉并拒绝缺失列表；不自动生成或修改公共划分。
+标签：0背景，1 aorta，2 gallbladder，3 left kidney，4 right kidney，5 liver，6 pancreas，7 spleen，8 stomach。名称来自指定 EMCAD 分支 test_synapse.py；仍需真实数据核验，不重映射像素。
+保持原训练图像三次插值、标签最近邻，验证禁用随机增强。NPZ/H5 使用 with；统一检查图像、标签形状和标签范围。
+默认距离以体素网格计，空表面 HD95=NaN；与 EMCAD 旧空标签政策不完全一致，必须统一评估后才可比较。当前保存无损 NPZ，NIfTI 元数据、彩色图和逐病例 CSV 未实现。
+ACDC 为原论文数据集，但当前目标分支没有可核实的专用训练划分及数据适配；ColonDB 不是本论文验证数据集，不新增未经确认的训练协议。

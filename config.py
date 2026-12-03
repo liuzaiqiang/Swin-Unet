@@ -7,6 +7,7 @@
 
 import os
 import yaml
+from project_paths import DEFAULT_PRETRAINED
 from yacs.config import CfgNode as CN
 
 _C = CN()
@@ -47,7 +48,7 @@ _C.MODEL.TYPE = 'swin'
 # Model name
 _C.MODEL.NAME = 'swin_tiny_patch4_window7_224'
 # Checkpoint to resume, could be overwritten by command line argument
-_C.MODEL.PRETRAIN_CKPT = './pretrained_ckpt/swin_tiny_patch4_window7_224.pth'
+_C.MODEL.PRETRAIN_CKPT = str(DEFAULT_PRETRAINED)
 _C.MODEL.RESUME = ''
 # Number of classes, overwritten in data preparation
 _C.MODEL.NUM_CLASSES = 1000
@@ -194,6 +195,7 @@ def update_config(config, args):
     if args.opts:
         config.merge_from_list(args.opts)
 
+    config.DATA.IMG_SIZE = args.img_size
     # merge from specific arguments
     if args.batch_size:
         config.DATA.BATCH_SIZE = args.batch_size

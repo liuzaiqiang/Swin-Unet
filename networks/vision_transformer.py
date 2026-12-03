@@ -79,11 +79,17 @@ class SwinUnet(nn.Module):
             for k in list(full_dict.keys()):
                 if k in model_dict:
                     if full_dict[k].shape != model_dict[k].shape:
-                        print("delete:{};shape pretrain:{};shape model:{}".format(k,v.shape,model_dict[k].shape))
+                        print("delete:{};shape pretrain:{};shape model:{}".format(k,full_dict[k].shape,model_dict[k].shape))
                         del full_dict[k]
 
             msg = self.swin_unet.load_state_dict(full_dict, strict=False)
-            # print(msg)
+            print('Missing keys:', msg.missing_keys, 'Unexpected keys:', msg.unexpected_keys)
+            matched = {k for k, p in self.swin_unet.named_parameters() if k in full_dict and k not in msg.missing_keys}
+            total = sum(p.numel() for p in self.swin_unet.parameters())
+            loaded = sum(p.numel() for k, p in self.swin_unet.named_parameters() if k in matched)
+            print('Loaded parameter elements: {}/{}'.format(loaded, total))
+            if not any(k.startswith('layers.') for k in matched) or not any(k.startswith('layers_up.') for k in matched):
+                raise RuntimeError('Pretrained encoder/decoder mapping incomplete')
         else:
             print("none pretrain")
  

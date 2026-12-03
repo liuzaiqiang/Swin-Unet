@@ -17,7 +17,7 @@ from utils import DiceLoss
 
 def trainer_synapse(args, model, snapshot_path):
     from datasets.dataset_synapse import Synapse_dataset, RandomGenerator
-    logging.basicConfig(filename=snapshot_path + "/log.txt", level=logging.INFO,
+    logging.basicConfig(filename=snapshot_path + "/train.log", level=logging.INFO,
                         format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
     logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
     logging.info(str(args))
@@ -30,7 +30,7 @@ def trainer_synapse(args, model, snapshot_path):
                                    [RandomGenerator(output_size=[args.img_size, args.img_size])]))
     db_val = Synapse_dataset(base_dir=args.root_path, list_dir=args.list_dir, split="val",
                              transform=transforms.Compose(
-                                 [RandomGenerator(output_size=[args.img_size, args.img_size])]))
+                                 [RandomGenerator(output_size=[args.img_size, args.img_size], augment=False)]))
     print("The length of train set is: {}".format(len(db_train)))
 
     def worker_init_fn(worker_id):
@@ -39,7 +39,7 @@ def trainer_synapse(args, model, snapshot_path):
     train_loader = DataLoader(db_train, batch_size=batch_size, shuffle=True, num_workers=args.num_workers,
                               pin_memory=True,
                               worker_init_fn=worker_init_fn)
-    val_loader = DataLoader(db_train, batch_size=batch_size, shuffle=False, num_workers=args.num_workers,
+    val_loader = DataLoader(db_val, batch_size=batch_size, shuffle=False, num_workers=args.num_workers,
                             pin_memory=True,
                             worker_init_fn=worker_init_fn)
     if args.n_gpu > 1:
@@ -84,12 +84,12 @@ def trainer_synapse(args, model, snapshot_path):
             batch_dice_loss += loss_dice.item()
             batch_ce_loss += loss_ce.item()
             if iter_num % 20 == 0:
-                image = image_batch[1, 0:1, :, :]
-                image = (image - image.min()) / (image.max() - image.min())
+                image = image_batch[0, 0:1, :, :]
+                image = (image - image.min()) / (image.max() - image.min()).clamp_min(1e-8)
                 writer.add_image('train/Image', image, iter_num)
                 outputs = torch.argmax(torch.softmax(outputs, dim=1), dim=1, keepdim=True)
-                writer.add_image('train/Prediction', outputs[1, ...] * 50, iter_num)
-                labs = label_batch[1, ...].unsqueeze(0) * 50
+                writer.add_image('train/Prediction', outputs[0, ...] * 50, iter_num)
+                labs = label_batch[0, ...].unsqueeze(0) * 50
                 writer.add_image('train/GroundTruth', labs, iter_num)
         batch_ce_loss /= len(train_loader)
         batch_dice_loss /= len(train_loader)

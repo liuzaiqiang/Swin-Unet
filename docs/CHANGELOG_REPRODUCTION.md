@@ -1,0 +1,9 @@
+# 首轮改造
+- project_paths.py：共享路径、病例级交叉检查、实际学习率等超参数目录；不修改公共文件。
+- train.py/config.py/YAML：同步输入尺寸，类别数固定9，路径与权重检查，不覆盖列表参数，保存配置。
+- trainer.py：验证使用正确数据集并禁用随机增强；修复 batch=1 日志问题、常量归一化；保留损失与优化器。
+- datasets/dataset_synapse.py：及时关闭 NPZ/H5、数据有效性检查。
+- test.py/utils.py：明确测试列表和权重，严格加载，独立日志，修正空标签错误，保存无损数组，不伪造物理 spacing。
+- vision_transformer.py：修正 shape mismatch 日志，报告预训练映射并检查编码器/解码器匹配。
+- train.sh/test.sh：默认上四级，核心参数显式传递。
+以上属于静态修复，未动态验证；不是完整验收。核心网络文件未修改。

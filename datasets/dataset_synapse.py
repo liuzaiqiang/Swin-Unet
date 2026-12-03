@@ -5,7 +5,7 @@ import h5py
 import numpy as np
 import torch
 from scipy import ndimage
-from scipy.ndimage.interpolation import zoom
+from scipy.ndimage import zoom
 from torch.utils.data import Dataset
 
 
@@ -27,15 +27,16 @@ def random_rotate(image, label):
 
 
 class RandomGenerator(object):
-    def __init__(self, output_size):
+    def __init__(self, output_size, augment=True):
         self.output_size = output_size
+        self.augment = augment
 
     def __call__(self, sample):
         image, label = sample['image'], sample['label']
 
-        if random.random() > 0.5:
+        if self.augment and random.random() > 0.5:
             image, label = random_rot_flip(image, label)
-        elif random.random() > 0.5:
+        elif self.augment and random.random() > 0.5:
             image, label = random_rotate(image, label)
         x, y = image.shape
         if x != self.output_size[0] or y != self.output_size[1]:
@@ -51,7 +52,10 @@ class Synapse_dataset(Dataset):
     def __init__(self, base_dir, list_dir, split, transform=None):
         self.transform = transform  # using transform in torch!
         self.split = split
-        self.sample_list = open(os.path.join(list_dir, self.split + '.txt')).readlines()
+        with open(os.path.join(list_dir, self.split + '.txt')) as handle:
+            self.sample_list = [line.strip() for line in handle if line.strip()]
+        if not self.sample_list:
+            raise ValueError('Empty data split: ' + self.split)
         self.data_dir = base_dir
 
     def __len__(self):
@@ -64,17 +68,16 @@ class Synapse_dataset(Dataset):
                 data_path = os.path.join(self.data_dir, slice_name)
             else:
                 data_path = os.path.join(self.data_dir, slice_name + '.npz')
-            data = np.load(data_path)
-            try:
+            with np.load(data_path, allow_pickle=False) as data:
                 image, label = data['image'], data['label']
-            except:
-                image, label = data['data'], data['seg']
         else:
             vol_name = self.sample_list[idx].strip('\n')
             filepath = self.data_dir + "/{}.npy.h5".format(vol_name)
-            data = h5py.File(filepath)
-            image, label = data['image'][:], data['label'][:]
+            with h5py.File(filepath, 'r') as data:
+                image, label = data['image'][:], data['label'][:]
 
+        if image.shape != label.shape or not np.isfinite(image).all() or not np.isin(label, np.arange(9)).all():
+            raise ValueError('Invalid Synapse image/label: ' + self.sample_list[idx])
         sample = {'image': image, 'label': label}
         if self.transform:
             sample = self.transform(sample)
