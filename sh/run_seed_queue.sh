@@ -25,15 +25,13 @@ if (( $# < 2 )) || [[ "${1,,}" != synapse ]]; then
     echo 'Usage: bash sh/run_seed_queue.sh synapse <seed1> [seed2 ...]' >&2; exit 2
 fi
 shift
-# 训练入口会将 seed 传给 Python、NumPy、Torch。预检 NumPy uint32 范围，禁止重复种子。
+# 训练入口会将 seed 传给 Python、NumPy、Torch。预检 NumPy uint32 范围，允许重复种子，按原始输入顺序逐项运行。
 seeds=()
-declare -A seen=()
 for raw in "$@"; do
     [[ "$raw" =~ ^[0-9]{1,10}$ ]] || { echo "[ERROR] Invalid seed: $raw" >&2; exit 2; }
     seed=$((10#$raw))
     (( seed <= 4294967295 )) || { echo "[ERROR] Seed out of range: $raw" >&2; exit 2; }
-    [[ ! ${seen[$seed]+x} ]] || { echo "[ERROR] Duplicate seed: $seed" >&2; exit 2; }
-    seen[$seed]=1; seeds+=("$seed")
+    seeds+=("$seed")
 done
 if (( ! worker )); then
     mkdir -p -- "$QUEUE_LOG_ROOT"
@@ -56,9 +54,9 @@ mkdir -p -- "$lock_dir"
 exec 9>"$lock_dir/gpu_${gpu_key//\//_}.lock"
 flock -n 9 || { echo "[ERROR] Another seed queue is active for GPU selector $gpu_key" >&2; exit 75; }
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
-# 每次调用以不同 SEED 创建独立实验目录，绝不加载上一 seed 的训练权重。
+# 每个队列项（即使 SEED 相同）创建独立实验目录，绝不加载上一项的训练权重。
 printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR"
-printf 'seed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
+printf 'run_index\tseed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
 ACTIVE_LAUNCHER=""
 stop_queue() {
     echo "[QUEUE] stopping active launcher=${ACTIVE_LAUNCHER:-none}"
@@ -70,10 +68,13 @@ stop_queue() {
 }
 trap stop_queue TERM INT
 run_phase() {
-    local seed="$1" phase="$2" receipt="$QUEUE_DIR/seed_$1/$2" rc=0 run="" log="" actual=""
-    shift 2
-    mkdir -p -- "$receipt" || return 125
-    echo "[QUEUE] start seed=$seed phase=$phase time=$(date '+%F %T')"
+    local run_index="$1" seed="$2" phase="$3" rc=0 run="" log="" actual=""
+    local receipt="$QUEUE_DIR/run_${run_index}_seed_${seed}/$phase"
+    shift 3
+    # 位置序号保证重复 seed 的训练和测试回执互不冲突；禁止覆盖旧回执目录。
+    mkdir -p -- "$(dirname -- "$receipt")" || return 125
+    mkdir -- "$receipt" || return 125
+    echo "[QUEUE] start run_index=$run_index seed=$seed phase=$phase time=$(date '+%F %T')"
     # 不是轮询 GPU 占用或猜测 PID：由单次启动器 wait 自己的直接子进程，传回真实状态。
     JOB_WAIT_FOR_EXIT=1 JOB_RECEIPT_DIR="$receipt" SEED="$seed" "$@" &
     ACTIVE_LAUNCHER=$!
@@ -88,17 +89,20 @@ run_phase() {
     elif (( rc == 0 )); then
         rc=125
     fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv" || return 125
-    echo "[QUEUE] end seed=$seed phase=$phase exit=$rc run=$run log=$log"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$run_index" "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv" || return 125
+    echo "[QUEUE] end run_index=$run_index seed=$seed phase=$phase exit=$rc run=$run log=$log"
     return "$rc"
 }
 failed=0
+position=0
 for seed in "${seeds[@]}"; do
-    if run_phase "$seed" train bash "$PROJECT_DIR/sh/start_train_synapse.sh"; then
+    position=$((position + 1))
+    printf -v run_index '%03d' "$position"
+    if run_phase "$run_index" "$seed" train bash "$PROJECT_DIR/sh/start_train_synapse.sh"; then
         if [[ "$TEST_AFTER_TRAIN" == 1 ]]; then
-            train_dir="$(cat "$QUEUE_DIR/seed_$seed/train/run_output")"
+            train_dir="$(cat "$QUEUE_DIR/run_${run_index}_seed_${seed}/train/run_output")"
             # 固定最终轮次，不继承外部 CHECKPOINT 或训练切片 DATA_DIR。
-            if run_phase "$seed" test env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh"; then
+            if run_phase "$run_index" "$seed" test env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh"; then
                 continue
             else rc=$?; fi
         else
@@ -107,9 +111,9 @@ for seed in "${seeds[@]}"; do
     else rc=$?; fi
     failed=1
     if [[ "$rc" == 125 || "$CONTINUE_ON_ERROR" == 0 ]]; then
-        echo "[QUEUE] stop after seed=$seed exit=$rc"; exit "$rc"
+        echo "[QUEUE] stop after run_index=$run_index seed=$seed exit=$rc"; exit "$rc"
     fi
-    echo "[QUEUE] continue after confirmed failure seed=$seed exit=$rc"
+    echo "[QUEUE] continue after confirmed failure run_index=$run_index seed=$seed exit=$rc"
 done
 if (( failed )); then echo '[QUEUE] completed with failures'; exit 1; fi
 echo '[QUEUE] all seeds completed successfully'

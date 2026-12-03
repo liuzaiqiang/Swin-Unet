@@ -27,3 +27,5 @@
 新增 Synapse 多 seed 串行后台队列 sh/run_seed_queue.sh；复用现有 train/test 入口，仅后台工具增加可选 wait 与回执，不改训练算法或其他数据集。默认训练；可选每seed训练后测试固定最终权重。
 
 复核后台机制：只加固 background_job.bash 的回执/PID/状态发布错误处理，以及 sh/run_seed_queue.sh 同项目同GPU标识队列 flock 互斥；不改模型、训练参数、TopN或单次入口默认行为。
+
+解除连续运行种子互异约束；允许同一 seed 重复运行。按队列位置编号独立回执、状态日志和自动测试定位，不改训练、测试、TopN或互斥机制。
