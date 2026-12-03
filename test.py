@@ -76,6 +76,8 @@ if args.dataset != "Synapse" or args.num_classes != 9 or args.n_class not in (No
     parser.error("Synapse test requires 9 classes, size 224, split test_vol")
 args.volume_path = args.root_path
 run_config = json.loads((Path(args.output_dir) / 'config.json').read_text())
+if run_config['args'].get('smoke_test'):
+    parser.error('Smoke checkpoints must not be used for formal test')
 if run_config['manifest_sha256'] != manifest_hashes(args.list_dir):
     raise RuntimeError('Manifest changed since training')
 config = CfgNode.load_cfg(run_config['model_config_yaml'])

@@ -24,3 +24,5 @@
 - PASS：缺失 val.txt 时抛出 FileNotFoundError。
 - PASS：两次 reserve_run_dir 创建不同目录，包含实际 lr、batch、epoch 等。
 第二轮仅追加 hash 函数，以上测试不覆盖新增代码；真实训练、可视化仍为 NOT RUN。
+
+第三轮：已实现有限真实训练入口，但 GPU/权重/数据不可用，未运行。所有模型动态验收状态仍为 BLOCKED 或 NOT RUN。

@@ -16,8 +16,11 @@ MAX_EPOCHS="${MAX_EPOCHS:-150}"
 BASE_LR="${BASE_LR:-0.05}"
 SEED="${SEED:-1234}"
 NUM_WORKERS="${NUM_WORKERS:-8}"
+# SMOKE_TEST=1：仅两个训练 batch 和一个验证 batch；禁止混入正式实验目录。
+SMOKE_TEST="${SMOKE_TEST:-0}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 若给出预训练路径，则经 YACS opts 传给实际模型；缺失权重直接失败。
 opts=()
 if [[ -n "${PRETRAINED_WEIGHT:-}" ]]; then opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT"); fi
+if [[ "$SMOKE_TEST" == 1 ]]; then opts=(--smoke_test "${opts[@]}"); elif [[ "$SMOKE_TEST" != 0 ]]; then echo 'SMOKE_TEST must be 0 or 1' >&2; exit 2; fi
 exec "$PYTHON_BIN" train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" "${opts[@]}"

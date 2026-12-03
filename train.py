@@ -61,6 +61,7 @@ parser.add_argument('--throughput', action='store_true', help='Test throughput o
 parser.add_argument("--n_class", default=None, type=int, help="legacy alias; Synapse requires 9")
 parser.add_argument("--num_workers", default=8, type=int)
 parser.add_argument("--eval_interval", default=1, type=int)
+parser.add_argument("--smoke_test", action="store_true", help="bounded smoke test in separate output directory")
 
 args = parser.parse_args()
 if args.dataset != "Synapse":
@@ -93,6 +94,10 @@ if __name__ == "__main__":
 
     if args.batch_size != 24 and args.batch_size % 6 == 0:
         args.base_lr *= args.batch_size / 24
+    if args.smoke_test:
+        args.output_dir = str(Path(args.output_dir) / "SMOKE_TEST")
+        args.max_epochs = 1
+        args.eval_interval = 1
     args.output_dir = reserve_run_dir(args)
     with open(os.path.join(args.output_dir, "config.json"), "w") as handle:
         json.dump({"args": vars(args), "model_config_yaml": config.dump(),
