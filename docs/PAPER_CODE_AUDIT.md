@@ -8,3 +8,5 @@
 剩余：未逐行核对正式论文和完整网络核心；decoder depths 实际生效情况、完整预训练权重覆盖审计、TopN、病例级验证指标、复杂度、彩色 PNG、ACDC 尚未完成。不得将当前版本作为正式论文结果来源。
 
 进一步静态检查核心网络（原始文件未改）：SwinTransformerSys 构造函数约第608行，解码器实际 BasicLayer_up depth 使用反向索引的 depths 而不是 depths_decoder（约684行），wrapper 未传 DECODER_DEPTHS；保留原作者行为。flops() 约776行仅累加 patch embedding、encoder layers 和少量其他项，不能作为完整解码器 FLOPs。需按原作者口径单列，并另行验证完整网络复杂度。第三轮添加有限冒烟入口，NOT RUN。
+
+第五轮：官方2021 trainer.py https://github.com/HuCaoFighting/Swin-Unet/blob/1c8b3e860dfaa89c98fa8e5ad1d4abd2251744f9/trainer.py 只使用训练集，后半程每50轮保存及最后一轮保存。2024更新定义db_val但DataLoader使用db_train，无公开Synapse val.txt。恢复原始固定轮次协议，保持SGD及损失，默认测试最终权重，不使用12例指标挑权重。

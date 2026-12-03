@@ -3,7 +3,7 @@ import os
 import random
 import json
 from pathlib import Path
-from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir, manifest_hashes, sha256_file, effective_base_lr
+from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir, manifest_hashes, sha256_file, effective_base_lr, DEFAULT_CFG
 import numpy as np
 import torch
 import torch.backends.cudnn as cudnn
@@ -37,7 +37,7 @@ parser.add_argument('--img_size', type=int,
                     default=224, help='input patch size of network input')
 parser.add_argument('--seed', type=int,
                     default=1234, help='random seed')
-parser.add_argument('--cfg', type=str, required=True, metavar="FILE", help='path to config file', )
+parser.add_argument('--cfg', type=str, default=str(DEFAULT_CFG), metavar="FILE", help='path to config file', )
 parser.add_argument(
     "--opts",
     help="Modify config options by adding 'KEY VALUE' pairs. ",
@@ -62,7 +62,7 @@ parser.add_argument('--throughput', action='store_true', help='Test throughput o
 parser.add_argument("--n_class", default=None, type=int, help="legacy alias; Synapse requires 9")
 parser.add_argument("--num_workers", default=8, type=int)
 parser.add_argument("--eval_interval", default=1, type=int)
-parser.add_argument("--smoke_test", action="store_true", help="bounded smoke test in separate output directory")
+parser.add_argument("--smoke_test", action="store_true", help="two train batches, final checkpoint reload in isolated directory")
 
 args = parser.parse_args()
 if args.dataset != "Synapse":
@@ -106,7 +106,7 @@ if __name__ == "__main__":
             raise FileNotFoundError(str(reserved))
         args.output_dir = str(reserved)
     with open(os.path.join(args.output_dir, "config.json"), "x") as handle:
-        json.dump({"args": vars(args), "model_config_yaml": config.dump(),
+        json.dump({"protocol": "author18-12_fixed_final_epoch", "args": vars(args), "model_config_yaml": config.dump(),
                    "manifest_sha256": manifest_hashes(args.list_dir),
                    "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),
                    "torch_version": str(torch.__version__), "cuda_version": torch.version.cuda}, handle, indent=2)

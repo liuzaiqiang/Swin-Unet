@@ -62,3 +62,6 @@ year = {2022}
       primaryClass={eess.IV}
 }
 ```
+
+## 当前分支运行方式（覆盖上面的原始示例）
+参见 [中文运行手册](docs/HOW_TO_RUN.md)。默认使用上四级公共数据和预训练目录、作者18/12协议及后台Shell启动。环境脚本为 `bash sh/install_swin_unet.sh`。

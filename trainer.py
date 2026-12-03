@@ -30,9 +30,6 @@ def trainer_synapse(args, model, snapshot_path):
     db_train = Synapse_dataset(base_dir=args.root_path, list_dir=args.list_dir, split="train",
                                transform=transforms.Compose(
                                    [RandomGenerator(output_size=[args.img_size, args.img_size])]))
-    db_val = Synapse_dataset(base_dir=args.root_path, list_dir=args.list_dir, split="val",
-                             transform=transforms.Compose(
-                                 [RandomGenerator(output_size=[args.img_size, args.img_size], augment=False)]))
     print("The length of train set is: {}".format(len(db_train)))
 
     def worker_init_fn(worker_id):
@@ -41,9 +38,6 @@ def trainer_synapse(args, model, snapshot_path):
     train_loader = DataLoader(db_train, batch_size=batch_size, shuffle=True, num_workers=args.num_workers,
                               pin_memory=True,
                               worker_init_fn=worker_init_fn)
-    val_loader = DataLoader(db_val, batch_size=batch_size, shuffle=False, num_workers=args.num_workers,
-                            pin_memory=True,
-                            worker_init_fn=worker_init_fn)
     if args.n_gpu > 1:
         model = nn.DataParallel(model)
     model.train()
@@ -54,11 +48,10 @@ def trainer_synapse(args, model, snapshot_path):
     iter_num = 0
     max_epoch = args.max_epochs
     train_batches = min(2, len(train_loader)) if args.smoke_test else len(train_loader)
-    val_batches = min(1, len(val_loader)) if args.smoke_test else len(val_loader)
     max_iterations = args.max_epochs * train_batches  # max_epoch = max_iterations // len(trainloader) + 1
     logging.info("{} iterations per epoch. {} max iterations ".format(len(train_loader), max_iterations))
     iterator = tqdm(range(max_epoch), ncols=70)
-    best_loss = 10e10
+    logging.info("Protocol: author18-12; no online validation or test-driven checkpoint selection")
     for epoch_num in iterator:
         model.train()
         batch_dice_loss = 0
@@ -112,45 +105,21 @@ def trainer_synapse(args, model, snapshot_path):
         batch_loss = 0.4 * batch_ce_loss + 0.6 * batch_dice_loss
         logging.info('Train epoch: %d : loss : %f, loss_ce: %f, loss_dice: %f' % (
             epoch_num, batch_loss, batch_ce_loss, batch_dice_loss))
-        if (epoch_num + 1) % args.eval_interval == 0:
-            model.eval()
-            batch_dice_loss = 0
-            batch_ce_loss = 0
-            with torch.no_grad():
-                for i_batch, sampled_batch in tqdm(enumerate(islice(val_loader, val_batches)), desc=f"Val: {epoch_num}",
-                                                   total=val_batches, leave=False):
-                    image_batch, label_batch = sampled_batch['image'], sampled_batch['label']
-                    image_batch, label_batch = image_batch.cuda(), label_batch.cuda()
-                    outputs = model(image_batch)
-                    loss_ce = ce_loss(outputs, label_batch[:].long())
-                    loss_dice = dice_loss(outputs, label_batch, softmax=True)
-                    batch_dice_loss += loss_dice.item()
-                    batch_ce_loss += loss_ce.item()
-
-                batch_ce_loss /= val_batches
-                batch_dice_loss /= val_batches
-                batch_loss = 0.4 * batch_ce_loss + 0.6 * batch_dice_loss
-                logging.info('Val epoch: %d : loss : %f, loss_ce: %f, loss_dice: %f' % (
-                    epoch_num, batch_loss, batch_ce_loss, batch_dice_loss))
-                if not math.isfinite(batch_loss):
-                    raise FloatingPointError('Non-finite validation loss')
-                if batch_loss < best_loss:
-                    save_mode_path = os.path.join(snapshot_path, 'best_model.pth')
-                    torch.save(model.state_dict(), save_mode_path)
-                    best_loss = batch_loss
-                else:
-                    save_mode_path = os.path.join(snapshot_path, 'last_model.pth')
-                    torch.save(model.state_dict(), save_mode_path)
-                logging.info("save model to {}".format(save_mode_path))
+        # 原始2021训练器：训练超过半程后每50轮保存一次，最后一轮必保存。
+        # 预先指定最后一轮为正式评价权重；不查看12例测试指标后挑选模型。
+        if (epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0) or epoch_num == max_epoch - 1:
+            snapshot = os.path.join(snapshot_path, "epoch_{}.pth".format(epoch_num))
+            torch.save(model.state_dict(), snapshot)
+            logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
 
     if args.smoke_test:
         model.eval()
         with torch.no_grad():
             reference = model(image_batch[:1]).detach().cpu()
-            snapshot = os.path.join(snapshot_path, 'best_model.pth')
+            snapshot = os.path.join(snapshot_path, 'epoch_0.pth')
             model.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
             restored = model(image_batch[:1]).detach().cpu()
             torch.testing.assert_close(reference, restored, rtol=1e-5, atol=1e-6)
-        logging.info("SMOKE TEST: finite gradient, parameter update, validation and strict checkpoint reload checks completed")
+        logging.info("SMOKE TEST: finite gradient, parameter update and strict checkpoint reload checks completed")
     writer.close()
     return "Training Finished!"

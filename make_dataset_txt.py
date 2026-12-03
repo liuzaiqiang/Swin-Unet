@@ -1,3 +1,4 @@
+from project_paths import DATA_ROOT
 from collections import defaultdict
 from itertools import chain
 from os.path import join, split, exists
@@ -18,7 +19,7 @@ parser.add_argument("--n_jobs", default=10, type=int)
 parser.add_argument("--data", default=".npz", type=str)
 parser.add_argument("--train", action="store_true")
 parser.add_argument("--nnunet",
-                    default="/media/aicvi/11111bdb-a0c7-4342-9791-36af7eb70fc0/NNUNET_OUTPUT/nnunet_preprocessed/")
+                    default=str(DATA_ROOT / "nnunet_preprocessed"))
 
 args = parser.parse_args()
 
@@ -122,4 +123,4 @@ def process_file(config, split_path, filepath, file_samples):
 
 
 if __name__ == '__main__':
-    npz_csv()
+    raise SystemExit("Legacy non-Synapse conversion tool disabled: it can write into input data and randomly split cases. Official Synapse lists must be used unchanged.")

@@ -7,6 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 SHARED_ROOT = PROJECT_ROOT.joinpath("..", "..", "..", "..").resolve()
 DATA_ROOT = SHARED_ROOT / "data"
 PRETRAINED_ROOT = SHARED_ROOT / "pretrained_pth"
+DEFAULT_CFG = PROJECT_ROOT / "configs" / "swin_tiny_patch4_window7_224_lite.yaml"
 # Swin 子目录是本工程约定，并非 EMCAD 已有的 PVT 权重目录。
 DEFAULT_PRETRAINED = PRETRAINED_ROOT / "swin" / "swin_tiny_patch4_window7_224.pth"
 SYNAPSE_ROOT = DATA_ROOT / "Synapse"
@@ -14,29 +15,36 @@ SYNAPSE_LIST = SYNAPSE_ROOT / "lists" / "lists_Synapse"
 ORGAN_NAMES = ("aorta", "gallbladder", "left kidney", "right kidney",
                "liver", "pancreas", "spleen", "stomach")
 
+# 固定官方18/12患者名单。只验证，不生成新划分，也不修改公共资源。
+OFFICIAL_CASES = {
+    "train": frozenset(["case0005","case0006","case0007","case0009","case0010","case0021","case0023","case0024","case0026","case0027","case0028","case0030","case0031","case0033","case0034","case0037","case0039","case0040"]),
+    "test_vol": frozenset(["case0001","case0002","case0003","case0004","case0008","case0022","case0025","case0029","case0032","case0035","case0036","case0038"]),
+}
+
 def check_splits(list_dir):
-    """拒绝患者级交叉；不创建、修改或随机重新划分公共数据。"""
-    sets = {}
-    for name in ("train", "val", "test_vol"):
+    """原论文协议：18训练病例、12测试病例；不要求 val.txt。"""
+    for name, expected in OFFICIAL_CASES.items():
         path = Path(list_dir) / (name + ".txt")
         lines = [s.strip() for s in path.read_text().splitlines() if s.strip()]
         if not lines or len(set(lines)) != len(lines):
             raise ValueError("Empty or duplicate split: " + str(path))
         ids = set()
         for line in lines:
-            m = re.fullmatch(r"(case\d+)(?:_slice\d+)?(?:\.npz)?", line)
+            pattern = r"(case\d+)_slice\d+(?:\.npz)?" if name == "train" else r"(case\d+)"
+            m = re.fullmatch(pattern, line)
             if m is None:
                 raise ValueError("Unsupported Synapse manifest entry: " + line)
             ids.add(m.group(1))
-        sets[name] = ids
-    for a, b in (("train", "val"), ("train", "test_vol"), ("val", "test_vol")):
-        if sets[a] & sets[b]:
-            raise ValueError("Patient leakage {} / {}: {}".format(a, b, sorted(sets[a] & sets[b])))
+        if ids != expected:
+            raise ValueError("Official split mismatch {}: missing={}, extra={}".format(
+                name, sorted(expected - ids), sorted(ids - expected)))
+        if name == "test_vol" and len(lines) != 12:
+            raise ValueError("Expected exactly 12 test volumes")
 
 def reserve_run_dir(args):
     """以实际生效学习率等参数构建目录，独立时间戳防止覆盖旧实验。"""
     root = Path(args.output_dir).expanduser().resolve()
-    base = root / args.dataset / "encoder_swin_tiny_lite" / ("img_" + str(args.img_size)) / ("batch_" + str(args.batch_size)) / ("epochs_" + str(args.max_epochs)) / ("lr_" + str(args.base_lr)) / ("seed_" + str(args.seed))
+    base = root / args.dataset / "protocol_author18-12" / "encoder_swin_tiny_lite" / ("img_" + str(args.img_size)) / ("batch_" + str(args.batch_size)) / ("epochs_" + str(args.max_epochs)) / ("lr_" + str(args.base_lr)) / ("seed_" + str(args.seed))
     stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
     run = base / stamp
     run.mkdir(parents=True, exist_ok=False)
@@ -52,7 +60,7 @@ def sha256_file(path):
 
 def manifest_hashes(list_dir):
     return {name: sha256_file(Path(list_dir) / (name + ".txt"))
-            for name in ("train", "val", "test_vol")}
+            for name in ("train", "test_vol")}
 
 def effective_base_lr(base_lr, batch_size):
     """保持原训练入口的学习率缩放规则，供 Shell 预留目录共同调用。"""

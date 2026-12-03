@@ -1,7 +1,7 @@
 from os.path import split
 from pathlib import Path
 from datetime import datetime
-from project_paths import SYNAPSE_ROOT, SYNAPSE_LIST, ORGAN_NAMES, manifest_hashes
+from project_paths import SYNAPSE_ROOT, SYNAPSE_LIST, ORGAN_NAMES, manifest_hashes, check_splits, DEFAULT_CFG
 import argparse
 import csv
 import json
@@ -34,7 +34,7 @@ parser.add_argument('--list_dir', type=str,
                     default=str(SYNAPSE_LIST), help='list dir')
 parser.add_argument('--output_dir', type=str, required=True, help='exact training run directory')
 parser.add_argument('--result_dir', type=str, default=None, help='unique test directory reserved by launcher')
-parser.add_argument('--checkpoint', type=str, default=None, help='explicit checkpoint; default best_model.pth in run directory')
+parser.add_argument('--checkpoint', type=str, default=None, help='explicit checkpoint; default fixed final epoch for author18-12')
 parser.add_argument('--max_iterations', type=int, default=30000, help='maximum epoch number to train')
 parser.add_argument('--max_epochs', type=int, default=150, help='maximum epoch number to train')
 parser.add_argument('--batch_size', type=int, default=24,
@@ -46,7 +46,7 @@ parser.add_argument('--test_save_dir', type=str, default='../predictions', help=
 parser.add_argument('--deterministic', type=int, default=1, help='whether use deterministic training')
 parser.add_argument('--base_lr', type=float, default=0.01, help='segmentation network learning rate')
 parser.add_argument('--seed', type=int, default=1234, help='random seed')
-parser.add_argument('--cfg', type=str, required=True, metavar="FILE", help='path to config file', )
+parser.add_argument('--cfg', type=str, default=str(DEFAULT_CFG), metavar="FILE", help='path to config file', )
 parser.add_argument(
     "--opts",
     help="Modify config options by adding 'KEY VALUE' pairs. ",
@@ -79,6 +79,9 @@ args.volume_path = args.root_path
 run_config = json.loads((Path(args.output_dir) / 'config.json').read_text())
 if run_config['args'].get('smoke_test'):
     parser.error('Smoke checkpoints must not be used for formal test')
+check_splits(args.list_dir)
+if run_config.get('protocol') != 'author18-12_fixed_final_epoch':
+    raise RuntimeError('Legacy run protocol differs; do not mix with author18-12')
 if run_config['manifest_sha256'] != manifest_hashes(args.list_dir):
     raise RuntimeError('Manifest changed since training')
 config = CfgNode.load_cfg(run_config['model_config_yaml'])
@@ -117,7 +120,7 @@ def inference(args, model, test_save_path=None):
         logging.info('Mean class %d (%s) mean_dice %f mean_hd95 %f' % (i, ORGAN_NAMES[i - 1], metric_list[i - 1][0], metric_list[i - 1][1]))
     performance = np.mean(metric_list, axis=0)[0]
     mean_hd95 = np.mean(metric_list, axis=0)[1]
-    logging.info('Testing performance in best val model: mean_dice : %f mean_hd95 : %f' % (performance, mean_hd95))
+    logging.info('Testing performance in specified checkpoint: mean_dice : %f mean_hd95 : %f' % (performance, mean_hd95))
     return "Testing Finished!"
 
 
@@ -139,7 +142,7 @@ if __name__ == "__main__":
 
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
 
-    snapshot = args.checkpoint or os.path.join(args.output_dir, 'best_model.pth')
+    snapshot = args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))
     if not Path(snapshot).is_file():
         raise FileNotFoundError(snapshot)
     msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)

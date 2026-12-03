@@ -9,7 +9,7 @@ DATA_DIR="${DATA_DIR:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}"
 LIST_DIR="${LIST_DIR:-$PROJECT_DIR/../../../../data/Synapse/lists/lists_Synapse}"
 CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
-# 默认严格加载 best_model.pth，禁止寻找其他 epoch 作为替代。
+# 默认严格加载 config.json 指定的最终轮次权重；不根据测试集指标挑选权重。
 opts=()
 if [[ -n "${CHECKPOINT:-}" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi
 # SAVE_PNG=1 时使用 EMCAD 同款 overlay 函数；默认仅保存无损预测避免磁盘开销。
@@ -19,7 +19,8 @@ if [[ "$SAVE_PNG" == 1 ]]; then opts+=(--save_png); elif [[ "$SAVE_PNG" != 0 ]];
 command -v "$PYTHON_BIN" >/dev/null
 RUN_DIR="$(cd -- "$RUN_DIR" && pwd)"
 [[ -f "$RUN_DIR/config.json" ]] || { echo "[ERROR] Missing config.json: $RUN_DIR" >&2; exit 1; }
-[[ -f "${CHECKPOINT:-$RUN_DIR/best_model.pth}" ]] || { echo "[ERROR] Missing checkpoint: ${CHECKPOINT:-$RUN_DIR/best_model.pth}" >&2; exit 1; }
+DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")"
+[[ -f "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" ]] || { echo "[ERROR] Missing checkpoint: ${CHECKPOINT:-$DEFAULT_CHECKPOINT}" >&2; exit 1; }
 mkdir -p -- "$RUN_DIR/test"
 RESULT_DIR="$(mktemp -d "$RUN_DIR/test/$(date +%Y%m%d%H%M%S)_XXXXXX")"
 LOG_FILE="$RESULT_DIR/test.log"

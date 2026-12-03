@@ -1,0 +1,19 @@
+# CUDA torch/torchvision 由安装脚本单独安装；这里约束普通依赖避免解析器替换它们。
+torch==1.13.1+cu117
+torchvision==0.14.1+cu117
+numpy==1.23.5
+scipy==1.10.1
+h5py==3.8.0
+timm==0.6.12
+einops==0.6.1
+yacs==0.1.8
+PyYAML==6.0.1
+tensorboardX==2.6.2.2
+tensorboard==2.13.0
+protobuf==3.20.3
+ml-collections==0.1.1
+tqdm==4.66.4
+MedPy==0.5.2
+SimpleITK==2.3.1
+matplotlib==3.7.5
+segmentation-mask-overlay==0.3.4
