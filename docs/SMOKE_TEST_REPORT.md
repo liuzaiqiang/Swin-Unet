@@ -47,3 +47,5 @@
 实际将 synapse_topk.py 与 evaluation_guard.py 完整源码复制到Linux容器，git hash-object 分别为 81dc4e61b14881870f4ea210c205869f7319dbbc、ec6b26595922174ca11d2f13ecbfb9dbd279a6ba，与远程一致。PASS：300轮模拟排名、阈值边界、同分、淘汰、固定轮次文件保留、manifest、未定义HD95命名；PASS：CPU Linear/BatchNorm/Dropout只读前向、参数和Buffer精确一致、模式与Python/NumPy/Torch RNG恢复；PASS：故意原地修改参数时被检测并抛出异常。上述不是实际Swin-Unet、真实数据或GPU验收，也未实测完整Shell和Conda激活。
 
 多种子队列：隔离 Linux Bash 模拟测试通过三seed训练严格串行、训练后测试串行、失败停止、允许继续但最终非零退出、非Synapse及非法/重复seed拒绝；bash -n 两个改动脚本通过。模拟入口非真实训练，真实GPU/Conda未执行。
+
+本轮 Linux 实测（隔离模拟入口，非实际GPU）：修改前两个脚本的远程Blob一致；修改后本地Blob background_job.bash=4f79f38a4df766624da527609d056435dd8c096c，sh/run_seed_queue.sh=99ec45ab873e28e5351f223aa02432628003daa9。三seed训练/测试严格顺序 PASS；队列提交0.036s、单次模拟0.025s返回（后台任务0.5s）PASS；后台退出0/7准确记录 PASS；失败停止/继续 PASS；同GPU重复队列拒绝75 PASS；TERM停止后续种子 PASS；非法、重复、非Synapse拒绝 PASS。真实服务器、Conda、GPU与完整训练未执行。

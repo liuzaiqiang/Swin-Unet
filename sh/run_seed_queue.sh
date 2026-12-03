@@ -45,6 +45,16 @@ if (( ! worker )); then
     exit
 fi
 cd "$PROJECT_DIR"
+# 同一项目、同一 GPU 选择标识的队列互斥。锁文件不删除，进程退出自动释放；
+# 只锁队列，不修改单次启动器。锁继承给子进程，队列意外退出时仍可阻止重复队列。
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+gpu_key="${CUDA_VISIBLE_DEVICES%%,*}"
+[[ "$gpu_key" =~ ^(0|[1-9][0-9]*|GPU-[A-Za-z0-9-]+|MIG-[A-Za-z0-9-]+(/[0-9]+/[0-9]+)?)$ ]] || { echo '[ERROR] Unsupported GPU selector for queue lock' >&2; exit 2; }
+command -v flock >/dev/null || { echo '[ERROR] flock is required for queue exclusivity' >&2; exit 125; }
+lock_dir="$PROJECT_DIR/logs/.seed_queue_locks"
+mkdir -p -- "$lock_dir"
+exec 9>"$lock_dir/gpu_${gpu_key//\//_}.lock"
+flock -n 9 || { echo "[ERROR] Another seed queue is active for GPU selector $gpu_key" >&2; exit 75; }
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
 # 每次调用以不同 SEED 创建独立实验目录，绝不加载上一 seed 的训练权重。
 printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR"
@@ -62,7 +72,7 @@ trap stop_queue TERM INT
 run_phase() {
     local seed="$1" phase="$2" receipt="$QUEUE_DIR/seed_$1/$2" rc=0 run="" log="" actual=""
     shift 2
-    mkdir -p -- "$receipt"
+    mkdir -p -- "$receipt" || return 125
     echo "[QUEUE] start seed=$seed phase=$phase time=$(date '+%F %T')"
     # 不是轮询 GPU 占用或猜测 PID：由单次启动器 wait 自己的直接子进程，传回真实状态。
     JOB_WAIT_FOR_EXIT=1 JOB_RECEIPT_DIR="$receipt" SEED="$seed" "$@" &
@@ -78,7 +88,7 @@ run_phase() {
     elif (( rc == 0 )); then
         rc=125
     fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv" || return 125
     echo "[QUEUE] end seed=$seed phase=$phase exit=$rc run=$run log=$log"
     return "$rc"
 }

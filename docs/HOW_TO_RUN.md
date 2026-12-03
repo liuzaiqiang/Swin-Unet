@@ -34,3 +34,5 @@ SMOKE_TEST=1 bash sh/run_seed_queue.sh synapse 2222 3407
 ```
 同一队列中的训练、可选测试严格串行。其他环境变量沿用单次入口（CONDA_BASE、CONDA_ENV_PREFIX、CUDA_VISIBLE_DEVICES、BATCH_SIZE、MAX_EPOCHS、BASE_LR、SYNAPSE_TOPK_SIZE等），仅SEED按列表变化。每个训练新建模型和独立运行目录、TopN榜单。TEST_AFTER_TRAIN=1 在每次成功训练后测试本次固定最终权重，不自动选择TopN第一名，冒烟模式禁止此选项。默认失败停止；CONTINUE_ON_ERROR=1 仅在已确认退出后继续，退出状态未知一律停止。全部完成但存在失败时队列退出1。
 队列目录 logs/seed_queue_synapse_时间戳_随机后缀/；queue.log 是调度日志，status.tsv 记录各阶段seed、状态、准确运行目录和日志，job.pid 是队列实际进程，job.exit_code 是队列最终状态。seed_<值>/train 与 test 下有精确回执。正常终止：kill -TERM "$(cat /实际队列目录/job.pid)"；不要用 SIGKILL，否则可能遗留子进程。单次启动仍默认后台提交后返回；队列内部使用 JOB_WAIT_FOR_EXIT=1 等待监控子进程，不通过日志猜测PID或查找最新权重。不建议在同卡另外启动其他队列；本脚本只保证本队列内串行。
+
+队列额外使用 Linux flock（util-linux）在项目 logs/.seed_queue_locks/ 下按 CUDA_VISIBLE_DEVICES 首个设备标识互斥。同一项目、同一设备标识的第二条队列后台退出75，不启动任何训练。不同设备标识可并行；不同项目、单次独立启动、同卡的数字与UUID别名不在互斥范围内。锁文件无需删除，所有持锁进程结束后自动释放。回执/PID/退出状态写入失败时保守停止，不猜测成功。

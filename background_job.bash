@@ -6,21 +6,21 @@ launch_background() {
     local run_id="$job_dir" supervisor_pid=""
     local wait_mode="${JOB_WAIT_FOR_EXIT:-0}" receipt="${JOB_RECEIPT_DIR:-}"
     [[ "$wait_mode" == 0 || "$wait_mode" == 1 ]] || return 2
-    command -v nohup >/dev/null
+    command -v nohup >/dev/null || return 125
     [[ ! -e "$pid_file" && ! -e "$exit_file" ]] || {
         echo "[ERROR] Job files already exist: $job_dir" >&2; return 1;
     }
     # 队列使用专属回执文件获取准确的运行目录，而不是从日志猜测最新权重。
     if [[ -n "$receipt" ]]; then
         [[ -d "$receipt" && ! -e "$receipt/run_output" ]] || return 2
-        printf '%s\n' "$job_dir" > "$receipt/run_output"
-        printf '%s\n' "$log_file" > "$receipt/log_file"
+        printf '%s\n' "$job_dir" > "$receipt/run_output" || return 125
+        printf '%s\n' "$log_file" > "$receipt/log_file" || return 125
     fi
     {
         printf '[INFO] RUN_ID=%s\n[INFO] CUDA_VISIBLE_DEVICES=%s\n' "$run_id" "${CUDA_VISIBLE_DEVICES:-}"
         printf '[INFO] CONDA_BASE=%s\n[INFO] CONDA_ENV_PREFIX=%s\n' "${CONDA_BASE:-}" "${CONDA_ENV_PREFIX:-}"
         printf '[INFO] COMMAND='; printf '%q ' "$@"; printf '\n'
-    } >> "$log_file"
+    } >> "$log_file" || return 125
     # 等待模式的启动器收到 TERM 时，把信号转交自己的监控子进程并等待退出。
     if [[ "$wait_mode" == 1 ]]; then
         trap 'if [[ -n "$supervisor_pid" ]]; then kill -TERM "$supervisor_pid" 2>/dev/null || true; wait "$supervisor_pid" 2>/dev/null || true; fi; exit 143' TERM INT
@@ -29,8 +29,8 @@ launch_background() {
         pid_file="$1"; exit_file="$2"; shift 2
         child=""
         publish_exit() {
-            printf "%s\n" "$1" > "$exit_file.tmp"
-            mv -- "$exit_file.tmp" "$exit_file"
+            printf "%s\n" "$1" > "$exit_file.tmp" || return 125
+            mv -- "$exit_file.tmp" "$exit_file" || return 125
             printf "[INFO] JOB_EXIT_CODE=%s\n" "$1"
         }
         terminate() {
@@ -44,15 +44,20 @@ launch_background() {
         trap terminate TERM INT
         "$@" &
         child=$!
-        printf "%s\n" "$child" > "$pid_file.tmp"
-        mv -- "$pid_file.tmp" "$pid_file"
+        if ! printf "%s\n" "$child" > "$pid_file.tmp" || ! mv -- "$pid_file.tmp" "$pid_file"; then
+            terminate
+        fi
         wait "$child"
         rc=$?
-        publish_exit "$rc"
+        publish_exit "$rc" || exit 125
         exit "$rc"
     ' background-supervisor "$pid_file" "$exit_file" "$@" >> "$log_file" 2>&1 < /dev/null &
     supervisor_pid=$!
-    printf '%s\n' "$supervisor_pid" > "$job_dir/supervisor.pid"
+    if ! printf '%s\n' "$supervisor_pid" > "$job_dir/supervisor.pid"; then
+        kill -TERM "$supervisor_pid" 2>/dev/null || true
+        wait "$supervisor_pid" 2>/dev/null || true
+        return 125
+    fi
     printf '[INFO] RUN_OUTPUT=%s\n[INFO] LOG_FILE=%s\n[INFO] PID_FILE=%s\n[INFO] EXIT_CODE_FILE=%s\n' "$job_dir" "$log_file" "$pid_file" "$exit_file"
     if [[ "$wait_mode" == 1 ]]; then
         local rc=0
@@ -74,8 +79,10 @@ launch_background() {
     if [[ -s "$pid_file" ]]; then
         printf '[INFO] PID=%s\n' "$(cat "$pid_file")"
     else
-        echo "[ERROR] Background worker did not publish PID; inspect $log_file" >&2
-        return 1
+        echo "[ERROR] Background worker did not publish PID; stopping supervisor; inspect $log_file" >&2
+        kill -TERM "$supervisor_pid" 2>/dev/null || true
+        wait "$supervisor_pid" 2>/dev/null || true
+        return 125
     fi
     if [[ -s "$exit_file" ]]; then
         local rc

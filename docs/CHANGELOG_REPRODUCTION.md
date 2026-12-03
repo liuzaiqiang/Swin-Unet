@@ -25,3 +25,5 @@
 明确用户要求：不扩展ACDC或其他数据集。核查现有分支只有Synapse训练、测试及TopN入口；没有其他数据集TopN需要删除。增加专用训练器、在线评价和榜单入口、路径构造的非Synapse拒绝检查；未更改Synapse排名及模型计算逻辑。
 
 新增 Synapse 多 seed 串行后台队列 sh/run_seed_queue.sh；复用现有 train/test 入口，仅后台工具增加可选 wait 与回执，不改训练算法或其他数据集。默认训练；可选每seed训练后测试固定最终权重。
+
+复核后台机制：只加固 background_job.bash 的回执/PID/状态发布错误处理，以及 sh/run_seed_queue.sh 同项目同GPU标识队列 flock 互斥；不改模型、训练参数、TopN或单次入口默认行为。
