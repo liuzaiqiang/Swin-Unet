@@ -9,7 +9,7 @@ SMOKE_TEST=1 bash sh/start_train_synapse.sh
 bash sh/start_train_synapse.sh
 RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 ```
-根目录 train.sh/test.sh 是等价入口。所有五个 .sh 默认后台运行。测试默认读取 config.json 对应最终 epoch_{max_epochs-1}.pth；原始150轮即 epoch_149.pth。不要用12例挑选最佳权重。SMOKE_TEST 不读取测试数据，仅训练2个batch和重载。无独立 validate 命令，因为没有独立验证集；12例通过测试入口进行评价。
+根目录 train.sh/test.sh 是等价入口。所有六个 .sh 默认后台运行。测试默认读取 config.json 对应最终 epoch_{max_epochs-1}.pth；原始150轮即 epoch_149.pth。不要用12例挑选最佳权重。SMOKE_TEST 不读取测试数据，仅训练2个batch和重载。无独立 validate 命令，因为没有独立验证集；12例通过测试入口进行评价。
 公共路径以项目根目录向上四级为锚点；数据 data/Synapse/train_npz、test_vol_h5、lists/lists_Synapse，预训练 pretrained_pth/swin/swin_tiny_patch4_window7_224.pth。可用 DATA_DIR/LIST_DIR/PRETRAINED_WEIGHT 显式覆盖。输出 model_pth 为项目私有，正式测试需指定 RUN_DIR。
 日志集中 logs/，PID/退出码在运行目录。tail -f 启动时打印的 LOG_FILE。job.exit_code=0 只表示程序正常退出。所有真实GPU/数据、环境安装均待验收。
 
@@ -23,3 +23,14 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 
 ## 数据集范围（明确限制）
 当前分支仅适配 Synapse。在线 TopN、每轮12例评价、候选权重、排行榜、在线评价路径仅适用于 Synapse。ACDC及任何其他数据集不扩展、不加入TopN；训练入口、专用训练器、在线评价入口及实验路径函数均拒绝非Synapse调用。未来若另行适配其他数据集，应保留各自原作者协议，不复用Synapse在线榜单。
+
+## 多种子串行队列（仅 Synapse）
+参考 EMCAD 的 sh/run_seed_queue.sh，默认只训练，整个队列后台运行。不会自动扩展其他数据集。
+```bash
+bash sh/run_seed_queue.sh synapse 2222 3407 5678
+TEST_AFTER_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 3407 5678
+CONTINUE_ON_ERROR=1 bash sh/run_seed_queue.sh synapse 2222 3407 5678
+SMOKE_TEST=1 bash sh/run_seed_queue.sh synapse 2222 3407
+```
+同一队列中的训练、可选测试严格串行。其他环境变量沿用单次入口（CONDA_BASE、CONDA_ENV_PREFIX、CUDA_VISIBLE_DEVICES、BATCH_SIZE、MAX_EPOCHS、BASE_LR、SYNAPSE_TOPK_SIZE等），仅SEED按列表变化。每个训练新建模型和独立运行目录、TopN榜单。TEST_AFTER_TRAIN=1 在每次成功训练后测试本次固定最终权重，不自动选择TopN第一名，冒烟模式禁止此选项。默认失败停止；CONTINUE_ON_ERROR=1 仅在已确认退出后继续，退出状态未知一律停止。全部完成但存在失败时队列退出1。
+队列目录 logs/seed_queue_synapse_时间戳_随机后缀/；queue.log 是调度日志，status.tsv 记录各阶段seed、状态、准确运行目录和日志，job.pid 是队列实际进程，job.exit_code 是队列最终状态。seed_<值>/train 与 test 下有精确回执。正常终止：kill -TERM "$(cat /实际队列目录/job.pid)"；不要用 SIGKILL，否则可能遗留子进程。单次启动仍默认后台提交后返回；队列内部使用 JOB_WAIT_FOR_EXIT=1 等待监控子进程，不通过日志猜测PID或查找最新权重。不建议在同卡另外启动其他队列；本脚本只保证本队列内串行。

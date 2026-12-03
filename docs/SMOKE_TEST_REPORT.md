@@ -45,3 +45,5 @@
 
 ## TopN隔离验收
 实际将 synapse_topk.py 与 evaluation_guard.py 完整源码复制到Linux容器，git hash-object 分别为 81dc4e61b14881870f4ea210c205869f7319dbbc、ec6b26595922174ca11d2f13ecbfb9dbd279a6ba，与远程一致。PASS：300轮模拟排名、阈值边界、同分、淘汰、固定轮次文件保留、manifest、未定义HD95命名；PASS：CPU Linear/BatchNorm/Dropout只读前向、参数和Buffer精确一致、模式与Python/NumPy/Torch RNG恢复；PASS：故意原地修改参数时被检测并抛出异常。上述不是实际Swin-Unet、真实数据或GPU验收，也未实测完整Shell和Conda激活。
+
+多种子队列：隔离 Linux Bash 模拟测试通过三seed训练严格串行、训练后测试串行、失败停止、允许继续但最终非零退出、非Synapse及非法/重复seed拒绝；bash -n 两个改动脚本通过。模拟入口非真实训练，真实GPU/Conda未执行。
