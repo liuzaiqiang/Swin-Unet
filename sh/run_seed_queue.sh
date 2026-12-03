@@ -56,7 +56,7 @@ flock -n 9 || { echo "[ERROR] Another seed queue is active for GPU selector $gpu
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
 # 每个队列项（即使 SEED 相同）创建独立实验目录，绝不加载上一项的训练权重。
 printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR"
-printf 'run_index\tseed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
+printf 'run_timestamp\tseed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
 ACTIVE_LAUNCHER=""
 stop_queue() {
     echo "[QUEUE] stopping active launcher=${ACTIVE_LAUNCHER:-none}"
@@ -68,13 +68,13 @@ stop_queue() {
 }
 trap stop_queue TERM INT
 run_phase() {
-    local run_index="$1" seed="$2" phase="$3" rc=0 run="" log="" actual=""
-    local receipt="$QUEUE_DIR/run_${run_index}_seed_${seed}/$phase"
+    local run_timestamp="$1" seed="$2" phase="$3" rc=0 run="" log="" actual=""
+    local receipt="$QUEUE_DIR/run_${run_timestamp}_seed_${seed}/$phase"
     shift 3
-    # 位置序号保证重复 seed 的训练和测试回执互不冲突；禁止覆盖旧回执目录。
+    # 每项使用实际启动时的秒级时间戳；同一项的训练与测试共用该时间戳。
     mkdir -p -- "$(dirname -- "$receipt")" || return 125
     mkdir -- "$receipt" || return 125
-    echo "[QUEUE] start run_index=$run_index seed=$seed phase=$phase time=$(date '+%F %T')"
+    echo "[QUEUE] start run_timestamp=$run_timestamp seed=$seed phase=$phase time=$(date '+%F %T')"
     # 不是轮询 GPU 占用或猜测 PID：由单次启动器 wait 自己的直接子进程，传回真实状态。
     JOB_WAIT_FOR_EXIT=1 JOB_RECEIPT_DIR="$receipt" SEED="$seed" "$@" &
     ACTIVE_LAUNCHER=$!
@@ -89,20 +89,24 @@ run_phase() {
     elif (( rc == 0 )); then
         rc=125
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$run_index" "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv" || return 125
-    echo "[QUEUE] end run_index=$run_index seed=$seed phase=$phase exit=$rc run=$run log=$log"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$run_timestamp" "$seed" "$phase" "$rc" "$run" "$log" >> "$QUEUE_DIR/status.tsv" || return 125
+    echo "[QUEUE] end run_timestamp=$run_timestamp seed=$seed phase=$phase exit=$rc run=$run log=$log"
     return "$rc"
 }
 failed=0
-position=0
 for seed in "${seeds[@]}"; do
-    position=$((position + 1))
-    printf -v run_index '%03d' "$position"
-    if run_phase "$run_index" "$seed" train bash "$PROJECT_DIR/sh/start_train_synapse.sh"; then
+    # 在上一项结束后才获取当前启动时间，不在队列提交时提前生成。
+    run_timestamp="$(date +%Y%m%d_%H%M%S)"
+    # 正常完整训练远超一秒；仅为快速失败或冒烟等同秒情况保留不覆盖保护。
+    while [[ -e "$QUEUE_DIR/run_${run_timestamp}_seed_${seed}" ]]; do
+        sleep 1
+        run_timestamp="$(date +%Y%m%d_%H%M%S)"
+    done
+    if run_phase "$run_timestamp" "$seed" train bash "$PROJECT_DIR/sh/start_train_synapse.sh"; then
         if [[ "$TEST_AFTER_TRAIN" == 1 ]]; then
-            train_dir="$(cat "$QUEUE_DIR/run_${run_index}_seed_${seed}/train/run_output")"
+            train_dir="$(cat "$QUEUE_DIR/run_${run_timestamp}_seed_${seed}/train/run_output")"
             # 固定最终轮次，不继承外部 CHECKPOINT 或训练切片 DATA_DIR。
-            if run_phase "$run_index" "$seed" test env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh"; then
+            if run_phase "$run_timestamp" "$seed" test env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh"; then
                 continue
             else rc=$?; fi
         else
@@ -111,9 +115,9 @@ for seed in "${seeds[@]}"; do
     else rc=$?; fi
     failed=1
     if [[ "$rc" == 125 || "$CONTINUE_ON_ERROR" == 0 ]]; then
-        echo "[QUEUE] stop after run_index=$run_index seed=$seed exit=$rc"; exit "$rc"
+        echo "[QUEUE] stop after run_timestamp=$run_timestamp seed=$seed exit=$rc"; exit "$rc"
     fi
-    echo "[QUEUE] continue after confirmed failure run_index=$run_index seed=$seed exit=$rc"
+    echo "[QUEUE] continue after confirmed failure run_timestamp=$run_timestamp seed=$seed exit=$rc"
 done
 if (( failed )); then echo '[QUEUE] completed with failures'; exit 1; fi
 echo '[QUEUE] all seeds completed successfully'

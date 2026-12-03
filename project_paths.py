@@ -49,10 +49,17 @@ def reserve_run_dir(args):
     base = root / args.dataset / "protocol_author18-12" / "encoder_swin_tiny_lite" / ("img_" + str(args.img_size)) / ("batch_" + str(args.batch_size)) / ("epochs_" + str(args.max_epochs)) / ("lr_" + str(args.base_lr)) / ("seed_" + str(args.seed))
     mode = "off" if not args.synapse_online_eval_enabled or args.smoke_test else ("n{}_min{}".format(args.synapse_topk_size, args.synapse_topk_dice_threshold) if args.synapse_topk_enabled else "best_only")
     base = base / ("online_" + mode)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
-    run = base / stamp
-    run.mkdir(parents=True, exist_ok=False)
-    return str(run)
+    # 秒级真实启动时间；极少数同秒预留冲突等待下一秒，不覆盖已有实验。
+    import time
+    while True:
+        stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+        run = base / stamp
+        try:
+            run.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            time.sleep(1)
+            continue
+        return str(run)
 
 def sha256_file(path):
     import hashlib

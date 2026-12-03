@@ -33,8 +33,10 @@ CONTINUE_ON_ERROR=1 bash sh/run_seed_queue.sh synapse 2222 3407 5678
 SMOKE_TEST=1 bash sh/run_seed_queue.sh synapse 2222 3407
 ```
 同一队列中的训练、可选测试严格串行。其他环境变量沿用单次入口（CONDA_BASE、CONDA_ENV_PREFIX、CUDA_VISIBLE_DEVICES、BATCH_SIZE、MAX_EPOCHS、BASE_LR、SYNAPSE_TOPK_SIZE等），仅SEED按列表变化。每个训练新建模型和独立运行目录、TopN榜单。TEST_AFTER_TRAIN=1 在每次成功训练后测试本次固定最终权重，不自动选择TopN第一名，冒烟模式禁止此选项。默认失败停止；CONTINUE_ON_ERROR=1 仅在已确认退出后继续，退出状态未知一律停止。全部完成但存在失败时队列退出1。
-队列目录 logs/seed_queue_synapse_时间戳_随机后缀/；queue.log 是调度日志，status.tsv 记录各阶段seed、状态、准确运行目录和日志，job.pid 是队列实际进程，job.exit_code 是队列最终状态。run_<序号>_seed_<值>/train 与 test 下有精确回执，status.tsv 新增 run_index 列。正常终止：kill -TERM "$(cat /实际队列目录/job.pid)"；不要用 SIGKILL，否则可能遗留子进程。单次启动仍默认后台提交后返回；队列内部使用 JOB_WAIT_FOR_EXIT=1 等待监控子进程，不通过日志猜测PID或查找最新权重。不建议在同卡另外启动其他队列；本脚本只保证本队列内串行。
+队列目录 logs/seed_queue_synapse_时间戳_随机后缀/；queue.log 是调度日志，status.tsv 记录各阶段seed、状态、准确运行目录和日志，job.pid 是队列实际进程，job.exit_code 是队列最终状态。run_<秒级启动时间>_seed_<值>/train 与 test 下有精确回执，status.tsv 使用 run_timestamp 列。正常终止：kill -TERM "$(cat /实际队列目录/job.pid)"；不要用 SIGKILL，否则可能遗留子进程。单次启动仍默认后台提交后返回；队列内部使用 JOB_WAIT_FOR_EXIT=1 等待监控子进程，不通过日志猜测PID或查找最新权重。不建议在同卡另外启动其他队列；本脚本只保证本队列内串行。
 
 队列额外使用 Linux flock（util-linux）在项目 logs/.seed_queue_locks/ 下按 CUDA_VISIBLE_DEVICES 首个设备标识互斥。同一项目、同一设备标识的第二条队列后台退出75，不启动任何训练。不同设备标识可并行；不同项目、单次独立启动、同卡的数字与UUID别名不在互斥范围内。锁文件无需删除，所有持锁进程结束后自动释放。回执/PID/退出状态写入失败时保守停止，不猜测成功。
 
-允许重复随机种子，例如 `bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222` 将原样串行执行四次，不去重。每次都从独立模型初始化开始，使用原有微秒时间戳区分训练输出，队列回执以 run_001_seed_2222、run_002_seed_2222 等区分；自动测试使用同一队列项对应的训练回执，不会读取前一次相同 seed 的权重。原有非负整数及 uint32 范围检查不变。
+允许重复随机种子，例如 `bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222` 将原样串行执行四次，不去重。每次都从独立模型初始化开始，使用秒级实际启动时间戳区分训练输出，队列回执以 run_20261204_083000_seed_2222、run_20261204_113000_seed_2222 等区分（示例时间）；自动测试使用同一队列项对应的训练回执，不会读取前一次相同 seed 的权重。原有非负整数及 uint32 范围检查不变。
+
+训练权重目录时间戳格式为 YYYYMMDDHHMMSS；队列每项回执为 run_YYYYMMDD_HHMMSS_seed_值。上一项结束后才读取服务器当前时间。仅同秒且目标目录已存在时等待下一秒，不添加运行序号，不覆盖旧目录。队列总日志目录、测试结果目录原有唯一后缀不变，以保持独立启动的安全性。
