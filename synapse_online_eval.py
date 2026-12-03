@@ -23,6 +23,9 @@ def finite_json(value):
 
 
 def evaluate(args, model, full):
+    # 必须在构造数据加载器之前检查，防止其他数据集误用在线评价。
+    if args.dataset != 'Synapse':
+        raise ValueError('Online TopN evaluation is exclusive to Synapse')
     # Separate deterministic loader; no augmentation, loss, backward or optimizer.
     dataset = Synapse_dataset(base_dir=args.volume_path, split="test_vol", list_dir=args.list_dir)
     loader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=0)
@@ -58,6 +61,9 @@ def evaluate(args, model, full):
 
 class OnlineTopN:
     def __init__(self, args, snapshot_path):
+        # 禁止非 Synapse 数据集创建榜单、历史记录或候选权重。
+        if args.dataset != 'Synapse':
+            raise ValueError('Online TopN is exclusive to Synapse')
         self.args = args
         self.root = Path(snapshot_path)
         self.board = []
@@ -70,6 +76,8 @@ class OnlineTopN:
 
     def observe(self, epoch, model):
         a = self.args
+        if a.dataset != 'Synapse':
+            raise ValueError('Online TopN is exclusive to Synapse')
         dice, elapsed = evaluate(a, model, full=False)
         append_csv(self.root / "validation_metrics.csv", {"epoch": epoch, "mean_dice": dice,
                    "selection_split": "test_vol", "elapsed_seconds": elapsed})

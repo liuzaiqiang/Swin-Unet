@@ -20,3 +20,6 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 训练测试前自动激活 CONDA_BASE（默认 /home/mlf/anaconda3）及 CONDA_ENV_PREFIX（默认该base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。
 
 两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试与在线完整评价现在使用同一四指标函数。EMCAD 原代码的单侧空掩膜约定不同，本分支不复制其错误完美Dice/零距离约定，跨模型比较需统一评价器。候选权重因空表面可能包含 hd95_nan，不能解释为0。新增 synapse_evaluation_timing.csv。
+
+## 数据集范围（明确限制）
+当前分支仅适配 Synapse。在线 TopN、每轮12例评价、候选权重、排行榜、在线评价路径仅适用于 Synapse。ACDC及任何其他数据集不扩展、不加入TopN；训练入口、专用训练器、在线评价入口及实验路径函数均拒绝非Synapse调用。未来若另行适配其他数据集，应保留各自原作者协议，不复用Synapse在线榜单。

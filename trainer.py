@@ -20,6 +20,9 @@ from synapse_online_eval import OnlineTopN
 
 # 学习注释：训练器负责数据加载、优化器、损失、学习率衰减和 checkpoint。保持2021作者18/12训练样本和固定最终轮次，同时可选在线只读测试榜单；榜单仅作观察，不参与参数优化。
 def trainer_synapse(args, model, snapshot_path):
+    # 当前训练入口仅支持 Synapse；禁止其他数据集进入该专用训练器。
+    if args.dataset != 'Synapse':
+        raise ValueError('trainer_synapse supports Synapse only')
     from datasets.dataset_synapse import Synapse_dataset, RandomGenerator
     logging.basicConfig(filename=snapshot_path + "/train.log", level=logging.INFO,
                         format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')

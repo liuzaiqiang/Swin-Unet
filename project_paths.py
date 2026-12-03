@@ -43,6 +43,8 @@ def check_splits(list_dir):
 
 def reserve_run_dir(args):
     """以实际生效学习率等参数构建目录，独立时间戳防止覆盖旧实验。"""
+    if args.dataset != "Synapse":
+        raise ValueError("This experiment path builder supports Synapse only")
     root = Path(args.output_dir).expanduser().resolve()
     base = root / args.dataset / "protocol_author18-12" / "encoder_swin_tiny_lite" / ("img_" + str(args.img_size)) / ("batch_" + str(args.batch_size)) / ("epochs_" + str(args.max_epochs)) / ("lr_" + str(args.base_lr)) / ("seed_" + str(args.seed))
     mode = "off" if not args.synapse_online_eval_enabled or args.smoke_test else ("n{}_min{}".format(args.synapse_topk_size, args.synapse_topk_dice_threshold) if args.synapse_topk_enabled else "best_only")
