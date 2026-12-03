@@ -55,3 +55,5 @@
 秒级时间戳变更：真实GPU未执行；此前序号命名的验收不代表此次变更已运行验收。
 
 本轮元数据增强：源码修改与远程提交；真实3090Ti、Conda、真实Synapse训练/测试均未执行。不得将此前的模拟验收视为本次实际模型验收。
+
+本轮新增 run_metadata.py 隔离 CPU 实测：git hash-object=b180d10949ea0459c5fe57446e42c7f9db839648 与远程Blob一致；JSON写入、UTF-8实验目的、SGD默认值序列化、日志同步输出、Torch CPU RNG不变、环境变量允许列表及拒绝覆盖旧JSON均PASS。测试为PyTorch CPU环境，不是目标Conda版本；完整Shell启动与CUDA/真实数据仍NOT RUN。
