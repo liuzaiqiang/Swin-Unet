@@ -22,6 +22,8 @@ from datasets.dataset_synapse import Synapse_dataset
 from networks.vision_transformer import SwinUnet as ViT_seg
 from utils import test_single_volume
 from evaluation_guard import read_only_evaluation
+from run_metadata import environment_snapshot, persist_json, configure_run_logging
+from project_paths import sha256_file
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--root_path', type=str,
@@ -143,14 +145,10 @@ if __name__ == "__main__":
     args.z_spacing = 1  # legacy grid spacing only; no physical metadata inferred
     args.is_pretrain = True
 
-    net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
-
-    snapshot = args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))
+    snapshot = str(Path(args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))).expanduser().resolve())
     if not Path(snapshot).is_file():
         raise FileNotFoundError(snapshot)
-    msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
-    print("self trained swin unet", msg)
-    snapshot_name = snapshot.split('/')[-1]
+    snapshot_name = Path(snapshot).name
 
     if args.result_dir is None:
         log_folder = os.path.join(args.output_dir, 'test', datetime.now().strftime('%Y%m%d%H%M%S%f'))
@@ -162,9 +160,7 @@ if __name__ == "__main__":
         if (Path(log_folder) / 'case_metrics.csv').exists() or (Path(log_folder) / 'predictions').exists():
             raise FileExistsError(log_folder)
     args.result_dir = log_folder
-    logging.basicConfig(filename=log_folder + '/' + snapshot_name + ".log", level=logging.INFO,
-                        format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
+    configure_run_logging(Path(log_folder) / (snapshot_name + ".log"))
     logging.info(str(args))
     logging.info("Evaluation checkpoint selected: %s", snapshot)
 
@@ -174,6 +170,27 @@ if __name__ == "__main__":
         os.makedirs(test_save_path, exist_ok=True)
     else:
         test_save_path = None
+    # Capture actual checkpoint and effective settings, not unused test parser defaults.
+    persist_json(Path(log_folder) / "test_config.json", {
+        "args": vars(args),
+        "training_config_path": str((Path(args.output_dir) / "config.json").resolve()),
+        "training_config_sha256": sha256_file(Path(args.output_dir) / "config.json"),
+        "training_args": run_config["args"],
+        "training_git": run_config.get("runtime_environment", {}).get("git"),
+        "model_config_yaml": config.dump(),
+        "checkpoint": snapshot, "checkpoint_sha256": sha256_file(snapshot),
+        "checkpoint_size_bytes": Path(snapshot).stat().st_size,
+        "checkpoint_selection": "explicit" if args.checkpoint else "fixed_final_epoch",
+        "manifest_sha256": manifest_hashes(args.list_dir),
+        "effective_test": {"batch_size": 1, "num_workers": 1, "split": "test_vol",
+                           "metrics": ["dice", "hd95", "iou", "assd"],
+                           "distance_unit": "grid_units", "gradient_updates": False,
+                           "save_predictions": test_save_path is not None, "save_png": args.save_png},
+        "runtime_environment": environment_snapshot(torch),
+    })
+    net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
+    msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
+    logging.info("CHECKPOINT_LOAD %s", msg)
     with read_only_evaluation(net):
         inference(args, net, test_save_path)
 

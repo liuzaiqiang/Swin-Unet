@@ -11,6 +11,7 @@ from networks.vision_transformer import SwinUnet as ViT_seg
 from trainer import trainer_synapse
 from config import get_config
 from synapse_topk import validate_topk_config
+from run_metadata import environment_snapshot, persist_json, configure_run_logging
 
 # 学习注释：命令行参数是训练入口的实际配置来源；部分原作者 YAML 字段来自分类项目，不一定参与训练。执行前检查数据集类别数与输入尺寸，合并网络配置并保存运行快照。
 parser = argparse.ArgumentParser()
@@ -72,6 +73,7 @@ parser.add_argument("--eval_interval", default=1, type=int)
 parser.add_argument("--smoke_test", action="store_true", help="two train batches, final checkpoint reload in isolated directory")
 
 args = parser.parse_args()
+requested_args = vars(args).copy()
 if args.dataset != "Synapse":
     parser.error("Only Synapse is currently adapted")
 if args.num_classes != 9 or args.n_class not in (None, 9) or args.img_size != 224:
@@ -117,11 +119,18 @@ if __name__ == "__main__":
         if not reserved.is_dir():
             raise FileNotFoundError(str(reserved))
         args.output_dir = str(reserved)
-    with open(os.path.join(args.output_dir, "config.json"), "x") as handle:
-        json.dump({"protocol": "author18-12_fixed_final_epoch", "online_test_observation": bool(args.synapse_online_eval_enabled), "formal_checkpoint_policy": "fixed_final_epoch", "args": vars(args), "model_config_yaml": config.dump(),
-                   "manifest_sha256": manifest_hashes(args.list_dir),
-                   "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),
-                   "torch_version": str(torch.__version__), "cuda_version": torch.version.cuda}, handle, indent=2)
+    configure_run_logging(Path(args.output_dir) / "train.log")
+    persist_json(Path(args.output_dir) / "config.json", {
+        "protocol": "author18-12_fixed_final_epoch",
+        "online_test_observation": bool(args.synapse_online_eval_enabled),
+        "formal_checkpoint_policy": "fixed_final_epoch",
+        "requested_args": requested_args, "args": vars(args),
+        "model_config_yaml": config.dump(),
+        "manifest_sha256": manifest_hashes(args.list_dir),
+        "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),
+        "torch_version": str(torch.__version__), "cuda_version": torch.version.cuda,
+        "runtime_environment": environment_snapshot(torch),
+    })
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
     net.load_from(config)
 

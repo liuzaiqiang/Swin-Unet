@@ -16,6 +16,9 @@ from tqdm import tqdm
 
 from utils import DiceLoss
 from synapse_online_eval import OnlineTopN
+from run_metadata import persist_json
+from pathlib import Path
+import time
 
 
 # 学习注释：训练器负责数据加载、优化器、损失、学习率衰减和 checkpoint。保持2021作者18/12训练样本和固定最终轮次，同时可选在线只读测试榜单；榜单仅作观察，不参与参数优化。
@@ -24,10 +27,8 @@ def trainer_synapse(args, model, snapshot_path):
     if args.dataset != 'Synapse':
         raise ValueError('trainer_synapse supports Synapse only')
     from datasets.dataset_synapse import Synapse_dataset, RandomGenerator
-    logging.basicConfig(filename=snapshot_path + "/train.log", level=logging.INFO,
-                        format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
-    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
-    logging.info(str(args))
+    # train.py 已在加载模型前配置日志；不重复添加输出 handler。
+    logging.info("TRAINER_ARGS %s", args)
     base_lr = args.base_lr
     num_classes = args.num_classes
     batch_size = args.batch_size * args.n_gpu
@@ -55,10 +56,26 @@ def trainer_synapse(args, model, snapshot_path):
     train_batches = min(2, len(train_loader)) if args.smoke_test else len(train_loader)
     max_iterations = args.max_epochs * train_batches  # max_epoch = max_iterations // len(trainloader) + 1
     logging.info("{} iterations per epoch. {} max iterations ".format(len(train_loader), max_iterations))
+    # 记录实际使用值而非 YAML 中未被训练器使用的分类任务默认值。
+    persist_json(Path(snapshot_path) / "training_runtime.json", {
+        "train_samples": len(db_train), "train_batches_per_epoch": train_batches,
+        "loader_batches": len(train_loader), "effective_batch_size": batch_size,
+        "epochs": max_epoch, "actual_max_iterations": max_iterations,
+        "optimizer": type(optimizer).__name__,
+        "optimizer_defaults": optimizer.defaults,
+        "loss": {"cross_entropy_weight": 0.4, "dice_weight": 0.6},
+        "lr_schedule": {"type": "polynomial", "power": 0.9, "base_lr": base_lr},
+        "amp_used": False, "num_workers": args.num_workers,
+        "parameters_total": sum(p.numel() for p in model.parameters()),
+        "parameters_trainable": sum(p.numel() for p in model.parameters() if p.requires_grad),
+        "online_eval_enabled": bool(args.synapse_online_eval_enabled and not args.smoke_test),
+        "online_eval_split": "test_vol",
+    })
     iterator = tqdm(range(max_epoch), ncols=70)
     observer = OnlineTopN(args, snapshot_path) if args.synapse_online_eval_enabled and not args.smoke_test else None
     logging.info('Protocol: author18-12; fixed final checkpoint; online test observation=%s', observer is not None)
     for epoch_num in iterator:
+        epoch_started = time.perf_counter()
         model.train()
         batch_dice_loss = 0
         batch_ce_loss = 0
@@ -111,6 +128,9 @@ def trainer_synapse(args, model, snapshot_path):
         batch_loss = 0.4 * batch_ce_loss + 0.6 * batch_dice_loss
         logging.info('Train epoch: %d : loss : %f, loss_ce: %f, loss_dice: %f' % (
             epoch_num, batch_loss, batch_ce_loss, batch_dice_loss))
+        logging.info("EPOCH_RUNTIME epoch=%d iterations=%d lr_last=%.10g train_seconds=%.3f",
+                     epoch_num + 1, iter_num, optimizer.param_groups[0]["lr"],
+                     time.perf_counter() - epoch_started)
         # 原始2021训练器：训练超过半程后每50轮保存一次，最后一轮必保存。
         # 预先指定最后一轮为正式评价权重；不查看12例测试指标后挑选模型。
         if (epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0) or epoch_num == max_epoch - 1:

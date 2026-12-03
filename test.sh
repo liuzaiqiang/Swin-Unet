@@ -24,6 +24,8 @@ CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 默认严格加载 config.json 指定的最终轮次权重；不根据测试集指标挑选权重。
 # CHECKPOINT：可选的完整分割模型权重路径。默认留空，由指定 RUN_DIR 下的 config.json 读取实际训练轮次，再选择固定最终轮次，例如150轮时选择 epoch_149.pth。它不是分类预训练文件，也不应自动搜索最近生成或测试Dice最高的权重。显式设置仅用于预先约定的检查点评价、复现核对等场景，不能依据12例测试集的反馈挑选权重后报告为无偏结果。测试时使用训练配置恢复模型结构并严格加载参数，以防通道数、类别数及网络配置不匹配。任何指定权重都应与 RUN_DIR 中的训练配置一致，旧协议和冒烟产物不能用于当前正式评价。
+RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
+export RUN_PURPOSE
 CHECKPOINT="${CHECKPOINT:-}"
 opts=()
 if [[ -n "$CHECKPOINT" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi

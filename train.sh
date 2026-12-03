@@ -34,6 +34,8 @@ OUTPUT_ROOT="${OUTPUT_ROOT:-$PROJECT_DIR/model_pth}"
 CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 # 采用原作者 README 的 batch=24、150 epoch、初始学习率0.05，而不是 EMCAD 的训练参数。
 # 参数详解（BATCH_SIZE）：每一次优化器更新实际处理的训练切片数，默认24来自原作者 README，而非 EMCAD。Batch Size 越大通常显存占用越高，Swin 窗口注意力、中间激活和梯度都会随批大小增加。3090Ti 标称24GB并不代表一定能运行24张切片；须先用同等尺寸和同等批大小执行冒烟测试。原作者在非24且能被6整除时将学习率按 batch/24 缩放，例如12对应0.025、6对应0.0125。不要在发生OOM后静默缩小批大小，因为优化轨迹和更新次数都会变化。运行目录记录实际生效的学习率，方便将来回溯不同实验。
+RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
+export RUN_PURPOSE
 BATCH_SIZE="${BATCH_SIZE:-24}"
 # 参数详解（MAX_EPOCHS）：完整遍历训练列表的次数，默认150与原作者启动说明一致。每轮包含多少 iteration 取决于2211条训练切片和批大小，最后不足一批的样本也可能参与优化。多训练几轮并不保证测试表现更好，必须在实验开始前确定轮次。当前采用原作者固定轮次保存策略，后半程按50轮间隔保存，最后一轮必保存；内部 epoch 从0开始，150轮对应 epoch_149.pth。冒烟模式会把实际轮次限制为1且最多两批，不可用于正式对比。改变轮次也会改变 polynomial 学习率的衰减周期，所以需要将该参数与训练结果一起记录。
 MAX_EPOCHS="${MAX_EPOCHS:-150}"

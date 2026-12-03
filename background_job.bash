@@ -16,11 +16,23 @@ launch_background() {
         printf '%s\n' "$job_dir" > "$receipt/run_output" || return 125
         printf '%s\n' "$log_file" > "$receipt/log_file" || return 125
     fi
+    # Like EMCAD: display actual launch settings and save the same header beside the run.
+    # Read only the following explicit parameter names, not arbitrary environment variables.
+    local name
     {
-        printf '[INFO] RUN_ID=%s\n[INFO] CUDA_VISIBLE_DEVICES=%s\n' "$run_id" "${CUDA_VISIBLE_DEVICES:-}"
-        printf '[INFO] CONDA_BASE=%s\n[INFO] CONDA_ENV_PREFIX=%s\n' "${CONDA_BASE:-}" "${CONDA_ENV_PREFIX:-}"
+        printf '[INFO] START_TIME=%s\n' "$(date '+%F %T %z')"
+        printf '[INFO] HOST=%s\n[INFO] WORKDIR=%s\n' "$(hostname)" "$PWD"
+        printf '[INFO] RUN_ID=%s\n[INFO] LOG_FILE=%s\n' "$run_id" "$log_file"
+        for name in CONDA_BASE CONDA_ENV_PREFIX CONDA_PREFIX PYTHON_BIN PYTHONNOUSERSITE \
+            CUDA_VISIBLE_DEVICES RUN_PURPOSE PROJECT_DIR DATA_DIR VOLUME_PATH LIST_DIR \
+            OUTPUT_ROOT RUN_DIR RESULT_DIR CFG PRETRAINED_WEIGHT BATCH_SIZE MAX_EPOCHS \
+            BASE_LR SEED NUM_WORKERS SMOKE_TEST SYNAPSE_ONLINE_EVAL_ENABLED \
+            SYNAPSE_TOPK_ENABLED SYNAPSE_TOPK_SIZE SYNAPSE_TOPK_DICE_THRESHOLD \
+            CHECKPOINT DEFAULT_CHECKPOINT SAVE_PNG CONTINUE_ON_ERROR TEST_AFTER_TRAIN; do
+            if [[ -v "$name" ]]; then printf '[INFO] %-32s=%s\n' "$name" "${!name}"; fi
+        done
         printf '[INFO] COMMAND='; printf '%q ' "$@"; printf '\n'
-    } >> "$log_file" || return 125
+    } | tee "$job_dir/launch_parameters.log" | tee -a "$log_file" || return 125
     # 等待模式的启动器收到 TERM 时，把信号转交自己的监控子进程并等待退出。
     if [[ "$wait_mode" == 1 ]]; then
         trap 'if [[ -n "$supervisor_pid" ]]; then kill -TERM "$supervisor_pid" 2>/dev/null || true; wait "$supervisor_pid" 2>/dev/null || true; fi; exit 143' TERM INT
@@ -31,7 +43,7 @@ launch_background() {
         publish_exit() {
             printf "%s\n" "$1" > "$exit_file.tmp" || return 125
             mv -- "$exit_file.tmp" "$exit_file" || return 125
-            printf "[INFO] JOB_EXIT_CODE=%s\n" "$1"
+            printf "[INFO] JOB_END_TIME=%s JOB_EXIT_CODE=%s\n" "$(date "+%F %T %z")" "$1"
         }
         terminate() {
             if [[ -n "$child" ]]; then
@@ -47,6 +59,7 @@ launch_background() {
         if ! printf "%s\n" "$child" > "$pid_file.tmp" || ! mv -- "$pid_file.tmp" "$pid_file"; then
             terminate
         fi
+        printf "[INFO] WORKER_PID=%s WORKER_START_TIME=%s\n" "$child" "$(date "+%F %T %z")"
         wait "$child"
         rc=$?
         publish_exit "$rc" || exit 125
