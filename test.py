@@ -144,6 +144,7 @@ if __name__ == "__main__":
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
 
     snapshot = args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))
+    logging.info("Evaluation checkpoint selected: %s", snapshot)
     if not Path(snapshot).is_file():
         raise FileNotFoundError(snapshot)
     msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)

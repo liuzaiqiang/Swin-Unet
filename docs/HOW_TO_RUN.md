@@ -14,3 +14,7 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 日志集中 logs/，PID/退出码在运行目录。tail -f 启动时打印的 LOG_FILE。job.exit_code=0 只表示程序正常退出。所有真实GPU/数据、环境安装均待验收。
 
 训练Shell会显式解析并检查默认 PRETRAINED_WEIGHT 文件（项目上四级），Python 默认仍一致。新增 [模型中文学习手册](SWIN_UNET_LEARNING_GUIDE.md)，27节，6790个汉字（不含英文及标点）。
+
+## 在线 TopN（新需求覆盖此前“不在线观察”描述）
+默认每轮训练后只读完整12病例 Dice；符合阈值和排名才重新完整评价 Dice/HD95/IoU/ASSD，权重名 epoch_001_dice_XX.XXXX_hd95_XX.XXXX.pth（轮次从1开始，Dice百分数，HD95网格单位）。缺失表面时保留 nan/JSON null 与 undefined count，沿用本分支空掩膜策略；ASSD是对称平均表面距离。榜单记录 validation_metrics.csv、synapse_topk_history.csv/.jsonl、synapse_topk_manifest.json。SYNAPSE_ONLINE_EVAL_ENABLED=0 完全关闭在线测试；SYNAPSE_TOPK_ENABLED=0 在线仅保存 best.pth；N默认6，阈值默认0（不同于 EMCAD 84.10）。固定最终轮次权重仍保存；测试默认固定最终轮次，显式 CHECKPOINT 可读取候选。测试集不更新参数，但用于榜单筛选仍属于测试驱动模型选择，不是独立无偏测试。建议论文固定最终权重或独立外部测试。冒烟自动关闭观察。
+训练测试前自动激活 CONDA_BASE（默认 /home/mlf/anaconda3）及 CONDA_ENV_PREFIX（默认该base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。

@@ -45,6 +45,8 @@ def reserve_run_dir(args):
     """以实际生效学习率等参数构建目录，独立时间戳防止覆盖旧实验。"""
     root = Path(args.output_dir).expanduser().resolve()
     base = root / args.dataset / "protocol_author18-12" / "encoder_swin_tiny_lite" / ("img_" + str(args.img_size)) / ("batch_" + str(args.batch_size)) / ("epochs_" + str(args.max_epochs)) / ("lr_" + str(args.base_lr)) / ("seed_" + str(args.seed))
+    mode = "off" if not args.synapse_online_eval_enabled or args.smoke_test else ("n{}_min{}".format(args.synapse_topk_size, args.synapse_topk_dice_threshold) if args.synapse_topk_enabled else "best_only")
+    base = base / ("online_" + mode)
     stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
     run = base / stamp
     run.mkdir(parents=True, exist_ok=False)
@@ -74,6 +76,10 @@ if __name__ == "__main__":
     parser.add_argument("--max_epochs", type=int, required=True)
     parser.add_argument("--base_lr", type=float, required=True)
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--synapse_online_eval_enabled", type=int, choices=[0,1], default=1)
+    parser.add_argument("--synapse_topk_enabled", type=int, choices=[0,1], default=1)
+    parser.add_argument("--synapse_topk_size", type=int, default=6)
+    parser.add_argument("--synapse_topk_dice_threshold", type=float, default=0.0)
     parser.add_argument("--smoke_test", type=int, choices=[0, 1], required=True)
     args = parser.parse_args()
     if args.batch_size < 1 or args.max_epochs < 1:

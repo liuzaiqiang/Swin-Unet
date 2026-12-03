@@ -10,11 +10,17 @@ import torch.backends.cudnn as cudnn
 from networks.vision_transformer import SwinUnet as ViT_seg
 from trainer import trainer_synapse
 from config import get_config
+from synapse_topk import validate_topk_config
 
 # 学习注释：命令行参数是训练入口的实际配置来源；部分原作者 YAML 字段来自分类项目，不一定参与训练。执行前检查数据集类别数与输入尺寸，合并网络配置并保存运行快照。
 parser = argparse.ArgumentParser()
 parser.add_argument('--root_path', type=str,
                     default=str(SYNAPSE_ROOT / 'train_npz'), help='root dir for data')
+parser.add_argument('--volume_path', default=str(SYNAPSE_ROOT / 'test_vol_h5'))
+parser.add_argument('--synapse_online_eval_enabled', type=int, choices=[0,1], default=1)
+parser.add_argument('--synapse_topk_enabled', type=int, choices=[0,1], default=1)
+parser.add_argument('--synapse_topk_size', type=int, default=6)
+parser.add_argument('--synapse_topk_dice_threshold', type=float, default=0.0)
 parser.add_argument('--dataset', type=str,
                     default='Synapse', help='experiment_name')
 parser.add_argument('--list_dir', type=str,
@@ -72,6 +78,9 @@ if args.num_classes != 9 or args.n_class not in (None, 9) or args.img_size != 22
     parser.error("Synapse requires 9 classes and the verified configuration size 224")
 if args.batch_size < 1 or args.max_epochs < 1 or args.eval_interval < 1 or args.n_gpu != 1:
     parser.error("Positive batch/epoch/eval interval and single GPU required")
+validate_topk_config(args.synapse_topk_enabled, args.synapse_topk_size, args.synapse_topk_dice_threshold)
+if args.smoke_test:
+    args.synapse_online_eval_enabled = 0
 config = get_config(args)
 
 if __name__ == "__main__":
@@ -91,6 +100,8 @@ if __name__ == "__main__":
     check_splits(args.list_dir)
     if not Path(args.root_path).is_dir():
         raise FileNotFoundError(args.root_path)
+    if args.synapse_online_eval_enabled and not Path(args.volume_path).is_dir():
+        raise FileNotFoundError(args.volume_path)
     if not config.MODEL.PRETRAIN_CKPT or not Path(config.MODEL.PRETRAIN_CKPT).is_file():
         raise FileNotFoundError(str(config.MODEL.PRETRAIN_CKPT))
 
@@ -107,7 +118,7 @@ if __name__ == "__main__":
             raise FileNotFoundError(str(reserved))
         args.output_dir = str(reserved)
     with open(os.path.join(args.output_dir, "config.json"), "x") as handle:
-        json.dump({"protocol": "author18-12_fixed_final_epoch", "args": vars(args), "model_config_yaml": config.dump(),
+        json.dump({"protocol": "author18-12_fixed_final_epoch", "online_test_observation": bool(args.synapse_online_eval_enabled), "formal_checkpoint_policy": "fixed_final_epoch", "args": vars(args), "model_config_yaml": config.dump(),
                    "manifest_sha256": manifest_hashes(args.list_dir),
                    "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),
                    "torch_version": str(torch.__version__), "cuda_version": torch.version.cuda}, handle, indent=2)

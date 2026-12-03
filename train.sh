@@ -4,9 +4,25 @@ set -euo pipefail
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
+# CONDA_BASE 是已经安装的 Conda 根目录，不是环境目录；每台服务器可分别在此修改或在调用前通过环境变量覆盖。使用 ${VAR-default} 保留显式传入值，空值会触发路径检查失败，防止误用系统 Python。默认沿用你给出的 /home/mlf/anaconda3；其他服务器例如 /root/miniconda3 可直接通过 CONDA_BASE 指定。脚本在预留目录、导入任何 Python 依赖及启动后台任务之前就初始化 Conda，确保实际使用的 Python、torch 与 CUDA 依赖属于目标环境。该过程不会重新创建、删除或修改已有虚拟环境，也不会影响其他终端中已运行的实验。后台任务继承激活后的环境。
+CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
+# CONDA_ENV_PREFIX 是完整的 Conda 环境路径，默认随 base 路径变化并使用 swin_unet 名称。它可以位于其他磁盘，也可以使用任意实际名称，例如 /root/miniconda3/envs/my_swin。显式覆盖两项即可在不同服务器复用同一脚本。该环境必须事先存在且含 conda-meta 和可执行 Python；若缺失则立即停止，绝不自动回退到 base 或系统 Python。启动日志记录激活路径及实际解释器，便于核查训练配置与依赖版本。只有安装脚本负责创建新环境，训练及测试入口只激活已有环境。
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-$CONDA_BASE/envs/swin_unet}"
+source "$PROJECT_DIR/conda_env.bash"
+activate_project_env
+# SYNAPSE_ONLINE_EVAL_ENABLED=1 每轮用官方12例只读观察；0 完全不读取测试体数据，恢复论文时期固定轮次训练。它不控制反向传播，训练始终只在18例切片上更新。开启意味着测试集参与权重排名，属于观察性模型选择，不能声称榜单最优值是独立测试结果。冒烟测试强制关闭观察，避免调试访问测试数据。
+SYNAPSE_ONLINE_EVAL_ENABLED="${SYNAPSE_ONLINE_EVAL_ENABLED:-1}"
+# SYNAPSE_TOPK_ENABLED=1 启用两阶段 TopN；0 对应 EMCAD 单 best.pth 模式（仍需在线观察开启）。不论开关如何，原作者固定轮次权重仍保留，正式测试默认最终轮次。
+SYNAPSE_TOPK_ENABLED="${SYNAPSE_TOPK_ENABLED:-1}"
+# SYNAPSE_TOPK_SIZE 指定榜单最多保留多少份候选权重，默认6与参考 EMCAD Shell 一致。榜单未满时达到门槛即可进入，满后须严格超过末位未舍入 Dice；同分不挤掉较早轮次。被淘汰的候选权重仅从本次新建实验目录删除，历史CSV与JSONL永久保留，不影响固定轮次权重。修改N不会改变梯度、优化器或学习率，仅影响保存和额外完整评价次数。
+SYNAPSE_TOPK_SIZE="${SYNAPSE_TOPK_SIZE:-6}"
+# SYNAPSE_TOPK_DICE_THRESHOLD 采用百分数而非0~1小数；默认0.0是针对 Swin-Unet 不预设 EMCAD 84.10% 门槛的工程决定。可设80.0表示至少80%。达到阈值为包含等号；榜单已满时仍需严格超过末位。阈值不能依据当前12例结果反复调整后将结果视为独立测试。
+SYNAPSE_TOPK_DICE_THRESHOLD="${SYNAPSE_TOPK_DICE_THRESHOLD:-0.0}"
+# VOLUME_PATH 为只读在线评价用完整病例目录，与正式测试共享上四级 data 路径；不是训练NPZ目录。
+VOLUME_PATH="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}"
 # 优先沿用当前已经激活的 Conda Python；可以显式指定其他解释器。
 # 参数详解（PYTHON_BIN）：实际执行训练、测试和轻量级路径预留的 Python 解释器，默认取当前 PATH 中的 python，所以启动任务之前应先 conda activate swin_unet。若服务器维护多个 Conda 环境，也可将此变量设为某个环境的 Python 绝对路径。不要将它指向 base 环境中的 Python，否则 torch、timm、numpy 等依赖可能加载错误。命令引用必须保持双引号，防止路径中空格产生参数截断。解释器能运行不等于 CUDA 可用；安装阶段仍需核对 torch 版本、CUDA runtime 及 GPU 的实际前后向。nohup 会继承启动时的环境变量和 PATH，退出 SSH 后不会重新激活其他 Conda 环境。
-PYTHON_BIN="${PYTHON_BIN:-python}"
+PYTHON_BIN="${PYTHON_BIN:-$CONDA_ENV_PREFIX/bin/python}"
 # 默认权重与数据都从 Python 的上四级公共路径解析；这里不再拼接 train_npz。
 # 参数详解（DATA_DIR）：实际数据目录，不是整个 data 根目录。训练脚本默认指向 Synapse/train_npz，其中每个 NPZ 是二维训练切片；测试脚本默认指向 Synapse/test_vol_h5，其中每个 H5 是一个完整病例的三维数组。两个目录不可互换，不能再次拼接 train_npz 或 test_vol_h5。默认从项目根目录向上四级后进入 data，和 EMCAD 共享同一份已预处理数据，无需复制。只有在服务器布局不同时才显式覆盖该值。读取过程必须保持原始图像与标签一一对应，不能修改公共文件。路径正确不代表病例划分正确，Python 还会核验官方病例名单、数组尺寸和标签范围。
 DATA_DIR="${DATA_DIR:-$PROJECT_DIR/../../../../data/Synapse/train_npz}"
@@ -42,11 +58,11 @@ if [[ "$SMOKE_TEST" == 1 ]]; then opts=(--smoke_test "${opts[@]}"); elif [[ "$SM
 command -v "$PYTHON_BIN" >/dev/null
 [[ -f "$CFG" ]] || { echo "[ERROR] Missing config: $CFG" >&2; exit 1; }
 # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
-RUN_DIR="$("$PYTHON_BIN" project_paths.py --output_dir "$OUTPUT_ROOT" --batch_size "$BATCH_SIZE" --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --seed "$SEED" --smoke_test "$SMOKE_TEST")"
+RUN_DIR="$("$PYTHON_BIN" project_paths.py --output_dir "$OUTPUT_ROOT" --batch_size "$BATCH_SIZE" --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --seed "$SEED" --smoke_test "$SMOKE_TEST" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD")"
 # 与 EMCAD 一致：训练终端完整日志集中到项目根目录 logs，PID 随权重目录。
 LOG_DIR="$PROJECT_DIR/logs"
 mkdir -p -- "$LOG_DIR"
 LOG_FILE="$LOG_DIR/train_Synapse_swin_tiny_lite_img224_bs${BATCH_SIZE}_seed${SEED}_lr${BASE_LR}_ep${MAX_EPOCHS}_smoke${SMOKE_TEST}_$(basename "$RUN_DIR").log"
 printf '%s\n' "$LOG_FILE" > "$RUN_DIR/launcher_log_path.txt"
 source "$PROJECT_DIR/background_job.bash"
-launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" "${opts[@]}"
+launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" --volume_path "$VOLUME_PATH" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD" "${opts[@]}"

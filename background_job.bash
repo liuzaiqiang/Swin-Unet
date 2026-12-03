@@ -11,6 +11,7 @@ launch_background() {
     }
     {
         printf '[INFO] RUN_ID=%s\n[INFO] CUDA_VISIBLE_DEVICES=%s\n' "$run_id" "${CUDA_VISIBLE_DEVICES:-}"
+        printf '[INFO] CONDA_BASE=%s\n[INFO] CONDA_ENV_PREFIX=%s\n' "${CONDA_BASE:-}" "${CONDA_ENV_PREFIX:-}"
         printf '[INFO] COMMAND='; printf '%q ' "$@"; printf '\n'
     } >> "$log_file"
     # supervisor 等待 Python 结束并写退出码；job.pid 是实际 Python PID，不是 supervisor PID。

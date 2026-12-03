@@ -15,6 +15,7 @@ from torchvision import transforms
 from tqdm import tqdm
 
 from utils import DiceLoss
+from synapse_online_eval import OnlineTopN
 
 
 # 学习注释：训练器负责数据加载、优化器、损失、学习率衰减和 checkpoint。当前恢复2021作者18/12协议，不读取测试集做模型选择，使用预先固定的最后一轮作为评价权重。
@@ -52,7 +53,8 @@ def trainer_synapse(args, model, snapshot_path):
     max_iterations = args.max_epochs * train_batches  # max_epoch = max_iterations // len(trainloader) + 1
     logging.info("{} iterations per epoch. {} max iterations ".format(len(train_loader), max_iterations))
     iterator = tqdm(range(max_epoch), ncols=70)
-    logging.info("Protocol: author18-12; no online validation or test-driven checkpoint selection")
+    observer = OnlineTopN(args, snapshot_path) if args.synapse_online_eval_enabled and not args.smoke_test else None
+    logging.info('Protocol: author18-12; fixed final checkpoint; online test observation=%s', observer is not None)
     for epoch_num in iterator:
         model.train()
         batch_dice_loss = 0
@@ -112,6 +114,8 @@ def trainer_synapse(args, model, snapshot_path):
             snapshot = os.path.join(snapshot_path, "epoch_{}.pth".format(epoch_num))
             torch.save(model.state_dict(), snapshot)
             logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
+        if observer is not None:
+            observer.observe(epoch_num + 1, model)
 
     if args.smoke_test:
         model.eval()

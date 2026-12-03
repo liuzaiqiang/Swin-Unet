@@ -1,0 +1,115 @@
+"""Two-pass evaluation on the official 12 cases, for trajectory observation only."""
+import json
+import logging
+import os
+import time
+from pathlib import Path
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+from datasets.dataset_synapse import Synapse_dataset
+from evaluation_guard import read_only_evaluation
+from synapse_topk import (append_csv, write_manifest, should_enter_topk,
+                          add_topk_entry, candidate_checkpoint_name)
+from utils import test_single_volume
+from project_paths import OFFICIAL_CASES, ORGAN_NAMES
+
+
+def finite_json(value):
+    """Strict JSON: undefined surface distances are null, never fabricated zeros."""
+    if isinstance(value, list):
+        return [finite_json(item) for item in value]
+    return float(value) if np.isfinite(value) else None
+
+
+def evaluate(args, model, full):
+    # Separate deterministic loader; no augmentation, loss, backward or optimizer.
+    dataset = Synapse_dataset(base_dir=args.volume_path, split="test_vol", list_dir=args.list_dir)
+    loader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=0)
+    seen, rows = [], []
+    start = time.perf_counter()
+    with read_only_evaluation(model):
+        for sample in loader:
+            case = sample["case_name"][0]
+            values = test_single_volume(sample["image"], sample["label"], model,
+                classes=args.num_classes, patch_size=[args.img_size, args.img_size],
+                case=case, test_save_path=None, dice_only=not full, full_metrics=full)
+            seen.append(case)
+            rows.append(values)
+            if full:
+                logging.info("TOPN_FULL_CASE %s %s", case, finite_json(np.asarray(values).tolist()))
+        if len(seen) != 12 or set(seen) != OFFICIAL_CASES["test_vol"]:
+            raise RuntimeError("Expected exactly the 12 official test cases")
+    data = np.asarray(rows, dtype=np.float64)
+    expected = (12, args.num_classes - 1, 4) if full else (12, args.num_classes - 1)
+    if data.shape != expected:
+        raise RuntimeError("Unexpected evaluation shape: " + str(data.shape))
+    elapsed = time.perf_counter() - start
+    logging.info("TEST_READ_ONLY_PASS cases=12 full=%s seconds=%.3f", full, elapsed)
+    if not full:
+        return float(data.mean()), elapsed
+    per_class = data.mean(axis=0)
+    mean = finite_json(per_class.mean(axis=0).tolist())
+    return {"mean_dice": mean[0], "mean_hd95": mean[1], "mean_iou": mean[2],
+            "mean_assd": mean[3], "undefined_hd95_count": int(np.isnan(data[:,:,1]).sum()),
+            "cases": 12, "per_class": dict(zip(ORGAN_NAMES, finite_json(per_class.tolist()))),
+            "per_case": dict(zip(seen, finite_json(data.tolist())))}, elapsed
+
+
+class OnlineTopN:
+    def __init__(self, args, snapshot_path):
+        self.args = args
+        self.root = Path(snapshot_path)
+        self.board = []
+        self.best = float("-inf")
+        self.manifest = self.root / "synapse_topk_manifest.json"
+        self.full_count = 0
+        if args.synapse_topk_enabled:
+            write_manifest(self.manifest, self.board, args.synapse_topk_size,
+                           args.synapse_topk_dice_threshold)
+
+    def observe(self, epoch, model):
+        a = self.args
+        dice, elapsed = evaluate(a, model, full=False)
+        append_csv(self.root / "validation_metrics.csv", {"epoch": epoch, "mean_dice": dice,
+                   "selection_split": "test_vol", "elapsed_seconds": elapsed})
+        logging.info("TOPN_DICE epoch=%d dice=%.6f", epoch, dice)
+        if not a.synapse_topk_enabled:
+            # Match reference's disabled TopN mode, while retaining fixed-final checkpoint.
+            if dice > self.best:
+                self.best = dice
+                self._save(model, self.root / "best.pth")
+            return
+        if not should_enter_topk(dice, self.board, a.synapse_topk_size, a.synapse_topk_dice_threshold):
+            return
+        metrics, full_elapsed = evaluate(a, model, full=True)
+        self.full_count += 1
+        if metrics["mean_dice"] is None or not np.isclose(dice, metrics["mean_dice"], rtol=0, atol=1e-10):
+            raise RuntimeError("Dice-only/full evaluation mismatch; inspect determinism")
+        filename = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])
+        path = self.root / filename
+        if path.exists():
+            raise FileExistsError(path)
+        self._save(model, path)
+        entry = {"epoch": epoch, "rank_dice": dice, **metrics,
+                 "selection_split": "test_vol", "checkpoint": filename,
+                 "dice_seconds": elapsed, "full_seconds": full_elapsed}
+        with (self.root / "synapse_topk_history.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n")
+        append_csv(self.root / "synapse_topk_history.csv", {
+            k: json.dumps(v, ensure_ascii=False, allow_nan=False) if isinstance(v, dict) else v
+            for k, v in entry.items()})
+        self.board, evicted = add_topk_entry(self.board, entry, a.synapse_topk_size)
+        write_manifest(self.manifest, self.board, a.synapse_topk_size, a.synapse_topk_dice_threshold)
+        # Only remove displaced weights generated by this instance, never existing fixed-epoch files.
+        for item in evicted:
+            old = self.root / item["checkpoint"]
+            old.unlink()
+            logging.info("TOPN_EVICT %s", old)
+        logging.info("TOPN_SAVED epoch=%d %s full_count=%d", epoch, filename, self.full_count)
+
+    @staticmethod
+    def _save(model, path):
+        temp = path.with_name(path.name + ".tmp")
+        torch.save(model.state_dict(), temp)
+        os.replace(temp, path)

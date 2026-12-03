@@ -46,22 +46,24 @@ class DiceLoss(nn.Module):
 
 
 # 学习注释：二值器官评价：先将每个类别的预测和真值转成布尔掩膜，再用 MedPy 计算重叠及表面距离。空集合表面距离无定义，必须报告 NaN，不应将漏分伪装为零距离。
-def calculate_metric_percase(pred, gt):
+def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
     pred[pred > 0] = 1
     gt[gt > 0] = 1
-    if pred.sum() > 0 and gt.sum()>0:
-        dice = metric.binary.dc(pred, gt)
-        hd95 = metric.binary.hd95(pred, gt)
-        return dice, hd95
-    elif pred.sum() == 0 and gt.sum() == 0:
-        return 1.0, float('nan')
-    else:
-        # 单侧为空时 Dice 为零，表面距离未定义；绝不能记成零距离。
-        return 0.0, float('nan')
+    both = bool(pred.any() and gt.any())
+    empty = not pred.any() and not gt.any()
+    dice = float(metric.binary.dc(pred, gt)) if both else float(empty)
+    if dice_only:
+        return dice
+    hd95 = float(metric.binary.hd95(pred, gt)) if both else float("nan")
+    if full_metrics:
+        iou = float(metric.binary.jc(pred, gt)) if both else float(empty)
+        asd = float(metric.binary.assd(pred, gt)) if both else float("nan")
+        return dice, hd95, iou, asd
+    return dice, hd95
 
 
 # 学习注释：将完整三维病例拆为二维切片进行模型推理，再将预测恢复到原始空间尺寸并拼回三维数组。最终指标以病例三维掩膜为单位，而非先对每张切片求 Dice 再平均。
-def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False):
+def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False, full_metrics=False, dice_only=False):
     image, label = image.squeeze(0).cpu().detach().numpy(), label.squeeze(0).cpu().detach().numpy()
     if len(image.shape) == 3:
         prediction = np.zeros_like(label)
@@ -90,7 +92,7 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
             prediction = out.cpu().detach().numpy()
     metric_list = []
     for i in range(1, classes):
-        metric_list.append(calculate_metric_percase(prediction == i, label == i))
+        metric_list.append(calculate_metric_percase(prediction == i, label == i, full_metrics=full_metrics, dice_only=dice_only))
 
     if test_save_path is not None:
         # 仅有数组而无物理坐标元数据，保存无损 NPZ，不伪造 NIfTI 空间信息。
