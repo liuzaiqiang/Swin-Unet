@@ -24,6 +24,7 @@ from utils import test_single_volume
 from evaluation_guard import read_only_evaluation
 from run_metadata import environment_snapshot, persist_json, configure_run_logging
 from project_paths import sha256_file
+from file_load_audit import file_load, log_batch_files, load_ok
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--root_path', type=str,
@@ -79,7 +80,9 @@ args = parser.parse_args()
 if args.dataset != "Synapse" or args.num_classes != 9 or args.n_class not in (None, 9) or args.img_size != 224 or args.split_name != "test_vol":
     parser.error("Synapse test requires 9 classes, size 224, split test_vol")
 args.volume_path = args.root_path
-run_config = json.loads((Path(args.output_dir) / 'config.json').read_text())
+training_config_path = Path(args.output_dir) / 'config.json'
+with file_load("training_config_json", training_config_path):
+    run_config = json.loads(training_config_path.read_text())
 if run_config['args'].get('smoke_test'):
     parser.error('Smoke checkpoints must not be used for formal test')
 check_splits(args.list_dir)
@@ -87,8 +90,9 @@ if run_config.get('protocol') != 'author18-12_fixed_final_epoch':
     raise RuntimeError('Legacy run protocol differs; do not mix with author18-12')
 if run_config['manifest_sha256'] != manifest_hashes(args.list_dir):
     raise RuntimeError('Manifest changed since training')
-config = CfgNode.load_cfg(run_config['model_config_yaml'])
-config.freeze()
+with file_load("training_model_config", training_config_path):
+    config = CfgNode.load_cfg(run_config['model_config_yaml'])
+    config.freeze()
 if config.DATA.IMG_SIZE != args.img_size or run_config['args']['num_classes'] != args.num_classes:
     raise ValueError('Training/test model config mismatch')
 
@@ -102,6 +106,7 @@ def inference(args, model, test_save_path=None):
     metric_list = 0.0
     rows = []
     for i_batch, sampled_batch in tqdm(enumerate(testloader)):
+        log_batch_files(sampled_batch, "test_vol")
         # h, w = sampled_batch["image"].size()[2:]
         image, label, case_name = sampled_batch["image"], sampled_batch["label"], sampled_batch['case_name'][0]
         if args.dataset == "datasets":
@@ -189,7 +194,11 @@ if __name__ == "__main__":
         "runtime_environment": environment_snapshot(torch),
     })
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
-    msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
+    with file_load("checkpoint_deserialize", snapshot):
+        state = torch.load(snapshot, map_location='cpu')
+    with file_load("checkpoint_apply_strict", snapshot):
+        msg = net.load_state_dict(state, strict=True)
+    del state
     logging.info("CHECKPOINT_LOAD %s", msg)
     with read_only_evaluation(net):
         inference(args, net, test_save_path)

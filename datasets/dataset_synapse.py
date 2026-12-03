@@ -7,6 +7,7 @@ import torch
 from scipy import ndimage
 from scipy.ndimage import zoom
 from torch.utils.data import Dataset
+from file_load_audit import file_load, load_ok
 
 
 def random_rot_flip(image, label):
@@ -54,10 +55,13 @@ class Synapse_dataset(Dataset):
     def __init__(self, base_dir, list_dir, split, transform=None):
         self.transform = transform  # using transform in torch!
         self.split = split
-        with open(os.path.join(list_dir, self.split + '.txt')) as handle:
-            self.sample_list = [line.strip() for line in handle if line.strip()]
-        if not self.sample_list:
-            raise ValueError('Empty data split: ' + self.split)
+        manifest = os.path.join(list_dir, self.split + '.txt')
+        with file_load("split_manifest", manifest, report_success=False):
+            with open(manifest) as handle:
+                self.sample_list = [line.strip() for line in handle if line.strip()]
+            if not self.sample_list:
+                raise ValueError('Empty data split: ' + self.split)
+        load_ok("split_manifest", manifest, "entries={}".format(len(self.sample_list)))
         self.data_dir = base_dir
 
     def __len__(self):
@@ -70,18 +74,23 @@ class Synapse_dataset(Dataset):
                 data_path = os.path.join(self.data_dir, slice_name)
             else:
                 data_path = os.path.join(self.data_dir, slice_name + '.npz')
-            with np.load(data_path, allow_pickle=False) as data:
-                image, label = data['image'], data['label']
         else:
             vol_name = self.sample_list[idx].strip('\n')
-            filepath = self.data_dir + "/{}.npy.h5".format(vol_name)
-            with h5py.File(filepath, 'r') as data:
-                image, label = data['image'][:], data['label'][:]
+            data_path = self.data_dir + "/{}.npy.h5".format(vol_name)
 
-        if image.shape != label.shape or not np.isfinite(image).all() or not np.isin(label, np.arange(9)).all():
-            raise ValueError('Invalid Synapse image/label: ' + self.sample_list[idx])
+        # Worker records failures; the parent records first successful delivery once per file.
+        with file_load("synapse_" + self.split, data_path, report_success=False):
+            if self.split in ["train", "val"] or self.sample_list[idx].strip('\n').split(",")[0].endswith(".npz"):
+                with np.load(data_path, allow_pickle=False) as data:
+                    image, label = data['image'], data['label']
+            else:
+                with h5py.File(data_path, 'r') as data:
+                    image, label = data['image'][:], data['label'][:]
+            if image.shape != label.shape or not np.isfinite(image).all() or not np.isin(label, np.arange(9)).all():
+                raise ValueError('Invalid Synapse image/label: ' + self.sample_list[idx])
         sample = {'image': image, 'label': label}
         if self.transform:
             sample = self.transform(sample)
+        sample['source_path'] = os.path.abspath(data_path)
         sample['case_name'] = self.sample_list[idx].strip('\n')
         return sample

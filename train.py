@@ -12,6 +12,7 @@ from trainer import trainer_synapse
 from config import get_config
 from synapse_topk import validate_topk_config
 from run_metadata import environment_snapshot, persist_json, configure_run_logging
+from file_load_audit import file_load
 
 # 学习注释：命令行参数是训练入口的实际配置来源；部分原作者 YAML 字段来自分类项目，不一定参与训练。执行前检查数据集类别数与输入尺寸，合并网络配置并保存运行快照。
 parser = argparse.ArgumentParser()
@@ -104,8 +105,9 @@ if __name__ == "__main__":
         raise FileNotFoundError(args.root_path)
     if args.synapse_online_eval_enabled and not Path(args.volume_path).is_dir():
         raise FileNotFoundError(args.volume_path)
-    if not config.MODEL.PRETRAIN_CKPT or not Path(config.MODEL.PRETRAIN_CKPT).is_file():
-        raise FileNotFoundError(str(config.MODEL.PRETRAIN_CKPT))
+    with file_load("pretrained_deserialize", str(config.MODEL.PRETRAIN_CKPT), report_success=False):
+        if not config.MODEL.PRETRAIN_CKPT or not Path(config.MODEL.PRETRAIN_CKPT).is_file():
+            raise FileNotFoundError(str(config.MODEL.PRETRAIN_CKPT))
 
     args.base_lr = effective_base_lr(args.base_lr, args.batch_size)
     if args.smoke_test:

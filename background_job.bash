@@ -105,3 +105,16 @@ launch_background() {
     fi
     printf '[INFO] SUPERVISOR_PID=%s\n[INFO] Background task submitted; inspect log/exit code for actual outcome.\n' "$supervisor_pid"
 }
+
+
+# 预检发生在运行目录预留之前；失败时仍保存独立日志，不假装已启动 Python。
+report_preflight_failure() {
+    local kind="$1" path="$2" reason="$3" failure_log
+    local message="[ERROR] FILE_LOAD_FAIL kind=$kind path=$path stage=launcher_preflight error=$reason"
+    printf '%s\n' "$message" >&2
+    if mkdir -p -- "$PROJECT_DIR/logs" &&
+       failure_log="$(mktemp --suffix=.log "$PROJECT_DIR/logs/launch_failure_$(date +%Y%m%d_%H%M%S)_XXXXXX")"; then
+        printf '[INFO] TIME=%s\n%s\n' "$(date '+%F %T %z')" "$message" > "$failure_log" || return 1
+        printf '[INFO] FAILURE_LOG=%s\n' "$failure_log" >&2
+    fi
+}

@@ -13,6 +13,7 @@ from synapse_topk import (append_csv, write_manifest, should_enter_topk,
                           add_topk_entry, candidate_checkpoint_name)
 from utils import test_single_volume
 from project_paths import OFFICIAL_CASES, ORGAN_NAMES
+from file_load_audit import log_batch_files
 
 
 def finite_json(value):
@@ -33,6 +34,7 @@ def evaluate(args, model, full):
     start = time.perf_counter()
     with read_only_evaluation(model):
         for sample in loader:
+            log_batch_files(sample, "test_vol")
             case = sample["case_name"][0]
             values = test_single_volume(sample["image"], sample["label"], model,
                 classes=args.num_classes, patch_size=[args.img_size, args.img_size],

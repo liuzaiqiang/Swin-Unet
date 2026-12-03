@@ -43,3 +43,6 @@ SMOKE_TEST=1 bash sh/run_seed_queue.sh synapse 2222 3407
 
 ## 启动参数与实验追溯
 单次训练、测试及队列的后台工具在启动前逐项打印允许列表内的参数及完整命令，原样保存到运行目录 launch_parameters.log 和独立后台日志（不转储整个环境变量）。训练 config.json 保留兼容字段，新增 requested_args（请求参数）、runtime_environment（Git提交/分支/已跟踪文件修改状态、Python/依赖、GPU、CUDA/cuDNN、主机、时间、命令），原 args 为实际修正后的参数。training_runtime.json 记录真正使用的优化器默认值、损失权重、实际迭代数、批量、学习率策略、参数数量。train.log 增加每轮最终学习率和训练耗时。测试结果目录 test_config.json 保存训练配置路径及SHA256、训练参数、实际测试参数、所用权重路径/大小/SHA256、模型配置与环境，明确区分固定最终权重和显式权重。原有TopN历史、逐病例CSV、PID、退出码及目录结构不变。Git状态仅检查已跟踪文件；数据哈希仍是划分清单而不是全部影像内容，不能据此证明整套数据逐字节相同。
+
+## 文件加载状态
+FILE_LOAD_OK 在对应读入、解析、校验或参数载入步骤真正完成后记录；FILE_LOAD_FAIL 带准确路径、异常类型和原因并原样抛出；FILE_LOAD_WARNING 用于旧格式预训练未匹配任何参数等不能宣称成功的情况。预训练区分 pretrained_deserialize 与 pretrained_apply（标准格式含匹配参数元素数、覆盖率、缺失/额外键数）；正式权重 strict=True；配置、清单、冒烟重载也记录。每个影像文件首次在主进程收到已验证样本时记录一行（train NPZ / test H5），同一训练进程内跨epoch、worker和TopN两次评价去重；未实际消费的预取样本不宣称加载成功。早期配置日志由nohup捕获并在创建独立Python日志后复制。启动脚本预检缺失权重/配置时写入 logs/launch_failure_*.log。只做诊断，不新增影像读取或模型推理。

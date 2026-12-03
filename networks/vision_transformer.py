@@ -17,6 +17,7 @@ from torch.nn import CrossEntropyLoss, Dropout, Softmax, Linear, Conv2d, LayerNo
 from torch.nn.modules.utils import _pair
 from scipy import ndimage
 from .swin_transformer_unet_skip_expand_decoder_sys import SwinTransformerSys
+from file_load_audit import file_load, load_ok, load_warning
 
 logger = logging.getLogger(__name__)
 
@@ -57,41 +58,59 @@ class SwinUnet(nn.Module):
         if pretrained_path is not None:
             print("pretrained_path:{}".format(pretrained_path))
             device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-            pretrained_dict = torch.load(pretrained_path, map_location=device)
-            if "model"  not in pretrained_dict:
-                print("---start load pretrained modle by splitting---")
-                pretrained_dict = {k[17:]:v for k,v in pretrained_dict.items()}
-                for k in list(pretrained_dict.keys()):
-                    if "output" in k:
-                        print("delete key:{}".format(k))
-                        del pretrained_dict[k]
-                msg = self.swin_unet.load_state_dict(pretrained_dict,strict=False)
-                # print(msg)
-                return
-            pretrained_dict = pretrained_dict['model']
-            print("---start load pretrained modle of swin encoder---")
-
-            model_dict = self.swin_unet.state_dict()
-            full_dict = copy.deepcopy(pretrained_dict)
-            for k, v in pretrained_dict.items():
-                if "layers." in k:
-                    current_layer_num = 3-int(k[7:8])
-                    current_k = "layers_up." + str(current_layer_num) + k[8:]
-                    full_dict.update({current_k:v})
-            for k in list(full_dict.keys()):
-                if k in model_dict:
-                    if full_dict[k].shape != model_dict[k].shape:
-                        print("delete:{};shape pretrain:{};shape model:{}".format(k,full_dict[k].shape,model_dict[k].shape))
-                        del full_dict[k]
-
-            msg = self.swin_unet.load_state_dict(full_dict, strict=False)
-            print('Missing keys:', msg.missing_keys, 'Unexpected keys:', msg.unexpected_keys)
-            matched = {k for k, p in self.swin_unet.named_parameters() if k in full_dict and k not in msg.missing_keys}
-            total = sum(p.numel() for p in self.swin_unet.parameters())
-            loaded = sum(p.numel() for k, p in self.swin_unet.named_parameters() if k in matched)
-            print('Loaded parameter elements: {}/{}'.format(loaded, total))
-            if not any(k.startswith('layers.') for k in matched) or not any(k.startswith('layers_up.') for k in matched):
-                raise RuntimeError('Pretrained encoder/decoder mapping incomplete')
+            with file_load("pretrained_deserialize", pretrained_path):
+                pretrained_dict = torch.load(pretrained_path, map_location=device)
+            # Separate successful deserialization from actually applying matched tensors.
+            with file_load("pretrained_apply", pretrained_path, report_success=False):
+                self._apply_pretrained(pretrained_dict, pretrained_path)
         else:
             print("none pretrain")
+
+    def _apply_pretrained(self, pretrained_dict, pretrained_path):
+        if "model"  not in pretrained_dict:
+            print("---start load pretrained modle by splitting---")
+            pretrained_dict = {k[17:]:v for k,v in pretrained_dict.items()}
+            for k in list(pretrained_dict.keys()):
+                if "output" in k:
+                    print("delete key:{}".format(k))
+                    del pretrained_dict[k]
+            msg = self.swin_unet.load_state_dict(pretrained_dict,strict=False)
+            matched = {k for k, _ in self.swin_unet.named_parameters()
+                       if k in pretrained_dict and k not in msg.missing_keys}
+            loaded = sum(v.numel() for k, v in self.swin_unet.named_parameters() if k in matched)
+            total = sum(v.numel() for v in self.swin_unet.parameters())
+            detail = "legacy_format=true matched_parameter_elements={}/{} missing_keys={} unexpected_keys={}".format(
+                loaded, total, len(msg.missing_keys), len(msg.unexpected_keys))
+            if loaded:
+                load_ok("pretrained_apply", pretrained_path, detail)
+            else:
+                load_warning("pretrained_apply", pretrained_path, "no_matching_parameters " + detail)
+            return
+        pretrained_dict = pretrained_dict['model']
+        print("---start load pretrained modle of swin encoder---")
+
+        model_dict = self.swin_unet.state_dict()
+        full_dict = copy.deepcopy(pretrained_dict)
+        for k, v in pretrained_dict.items():
+            if "layers." in k:
+                current_layer_num = 3-int(k[7:8])
+                current_k = "layers_up." + str(current_layer_num) + k[8:]
+                full_dict.update({current_k:v})
+        for k in list(full_dict.keys()):
+            if k in model_dict:
+                if full_dict[k].shape != model_dict[k].shape:
+                    print("delete:{};shape pretrain:{};shape model:{}".format(k,full_dict[k].shape,model_dict[k].shape))
+                    del full_dict[k]
+
+        msg = self.swin_unet.load_state_dict(full_dict, strict=False)
+        print('Missing keys:', msg.missing_keys, 'Unexpected keys:', msg.unexpected_keys)
+        matched = {k for k, p in self.swin_unet.named_parameters() if k in full_dict and k not in msg.missing_keys}
+        total = sum(p.numel() for p in self.swin_unet.parameters())
+        loaded = sum(p.numel() for k, p in self.swin_unet.named_parameters() if k in matched)
+        print('Loaded parameter elements: {}/{}'.format(loaded, total))
+        if not any(k.startswith('layers.') for k in matched) or not any(k.startswith('layers_up.') for k in matched):
+            raise RuntimeError('Pretrained encoder/decoder mapping incomplete')
+        load_ok("pretrained_apply", pretrained_path,
+                "encoder_decoder_mapping_verified=true matched_parameter_elements={}/{} coverage={:.2%} missing_keys={} unexpected_keys={}".format(
+                    loaded, total, loaded / total, len(msg.missing_keys), len(msg.unexpected_keys)))
  

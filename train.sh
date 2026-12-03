@@ -4,6 +4,7 @@ set -euo pipefail
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
+source "$PROJECT_DIR/background_job.bash"
 # CONDA_BASE 是已经安装的 Conda 根目录，不是环境目录；每台服务器可分别在此修改或在调用前通过环境变量覆盖。使用 ${VAR-default} 保留显式传入值，空值会触发路径检查失败，防止误用系统 Python。默认沿用你给出的 /home/mlf/anaconda3；其他服务器例如 /root/miniconda3 可直接通过 CONDA_BASE 指定。脚本在预留目录、导入任何 Python 依赖及启动后台任务之前就初始化 Conda，确保实际使用的 Python、torch 与 CUDA 依赖属于目标环境。该过程不会重新创建、删除或修改已有虚拟环境，也不会影响其他终端中已运行的实验。后台任务继承激活后的环境。
 CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
 # CONDA_ENV_PREFIX 是完整的 Conda 环境路径，默认随 base 路径变化并使用 swin_unet 名称。它可以位于其他磁盘，也可以使用任意实际名称，例如 /root/miniconda3/envs/my_swin。显式覆盖两项即可在不同服务器复用同一脚本。该环境必须事先存在且含 conda-meta 和可执行 Python；若缺失则立即停止，绝不自动回退到 base 或系统 Python。启动日志记录激活路径及实际解释器，便于核查训练配置与依赖版本。只有安装脚本负责创建新环境，训练及测试入口只激活已有环境。
@@ -53,12 +54,12 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 若给出预训练路径，则经 YACS opts 传给实际模型；缺失权重直接失败。
 # PRETRAINED_WEIGHT：训练开始前加载的 Swin-T 分类预训练文件。它与训练完成后保存的 epoch_149.pth 是两种不同权重，前者从公开预训练模型初始化特征提取与对称解码层，后者包含当前医学分割任务优化后的全部模型参数。默认路径从项目根目录上四级进入 pretrained_pth/swin，与 Python config.py 的默认保持一致；若服务器实际目录不同，可通过环境变量显式指定绝对路径。不得为了方便而将其与 EMCAD 的 PVT 权重混用，也不应将缺失文件静默替换为随机初始化。文件名相同不代表内容一致，训练配置会记录其 SHA256，预训练加载过程需检查键名、张量形状和实际匹配参数。默认路径下缺文件时直接报错，不启动后台训练。
 PRETRAINED_WEIGHT="${PRETRAINED_WEIGHT:-$PROJECT_DIR/../../../../pretrained_pth/swin/swin_tiny_patch4_window7_224.pth}"
-[[ -f "$PRETRAINED_WEIGHT" ]] || { echo "[ERROR] Missing pretrained weight: $PRETRAINED_WEIGHT" >&2; exit 1; }
+[[ -f "$PRETRAINED_WEIGHT" ]] || { report_preflight_failure pretrained_deserialize "$PRETRAINED_WEIGHT" "Missing pretrained weight"; exit 1; }
 opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT")
 if [[ "$SMOKE_TEST" == 1 ]]; then opts=(--smoke_test "${opts[@]}"); elif [[ "$SMOKE_TEST" != 0 ]]; then echo 'SMOKE_TEST must be 0 or 1' >&2; exit 2; fi
 # 启动前预留实验目录：实际学习率和冒烟 epoch 与 Python 使用同一规则。
 command -v "$PYTHON_BIN" >/dev/null
-[[ -f "$CFG" ]] || { echo "[ERROR] Missing config: $CFG" >&2; exit 1; }
+[[ -f "$CFG" ]] || { report_preflight_failure yaml_read "$CFG" "Missing config"; exit 1; }
 # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
 RUN_DIR="$("$PYTHON_BIN" project_paths.py --output_dir "$OUTPUT_ROOT" --batch_size "$BATCH_SIZE" --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --seed "$SEED" --smoke_test "$SMOKE_TEST" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD")"
 # 与 EMCAD 一致：训练终端完整日志集中到项目根目录 logs，PID 随权重目录。
@@ -66,5 +67,4 @@ LOG_DIR="$PROJECT_DIR/logs"
 mkdir -p -- "$LOG_DIR"
 LOG_FILE="$LOG_DIR/train_Synapse_swin_tiny_lite_img224_bs${BATCH_SIZE}_seed${SEED}_lr${BASE_LR}_ep${MAX_EPOCHS}_smoke${SMOKE_TEST}_$(basename "$RUN_DIR").log"
 printf '%s\n' "$LOG_FILE" > "$RUN_DIR/launcher_log_path.txt"
-source "$PROJECT_DIR/background_job.bash"
 launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" --volume_path "$VOLUME_PATH" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD" "${opts[@]}"

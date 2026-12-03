@@ -10,6 +10,7 @@ from importlib import metadata
 from pathlib import Path
 
 from project_paths import PROJECT_ROOT
+from file_load_audit import replay_early_to_file
 
 
 def git_query(*args):
@@ -75,3 +76,4 @@ def configure_run_logging(path):
                         datefmt="%Y-%m-%d %H:%M:%S",
                         handlers=[logging.FileHandler(path, encoding="utf-8"),
                                   logging.StreamHandler(sys.stdout)], force=True)
+    replay_early_to_file()

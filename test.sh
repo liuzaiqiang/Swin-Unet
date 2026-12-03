@@ -4,6 +4,7 @@ set -euo pipefail
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
+source "$PROJECT_DIR/background_job.bash"
 # CONDA_BASE 是已经安装的 Conda 根目录，不是环境目录；每台服务器可分别在此修改或在调用前通过环境变量覆盖。使用 ${VAR-default} 保留显式传入值，空值会触发路径检查失败，防止误用系统 Python。默认沿用你给出的 /home/mlf/anaconda3；其他服务器例如 /root/miniconda3 可直接通过 CONDA_BASE 指定。脚本在预留目录、导入任何 Python 依赖及启动后台任务之前就初始化 Conda，确保实际使用的 Python、torch 与 CUDA 依赖属于目标环境。该过程不会重新创建、删除或修改已有虚拟环境，也不会影响其他终端中已运行的实验。后台任务继承激活后的环境。
 CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
 # CONDA_ENV_PREFIX 是完整的 Conda 环境路径，默认随 base 路径变化并使用 swin_unet 名称。它可以位于其他磁盘，也可以使用任意实际名称，例如 /root/miniconda3/envs/my_swin。显式覆盖两项即可在不同服务器复用同一脚本。该环境必须事先存在且含 conda-meta 和可执行 Python；若缺失则立即停止，绝不自动回退到 base 或系统 Python。启动日志记录激活路径及实际解释器，便于核查训练配置与依赖版本。只有安装脚本负责创建新环境，训练及测试入口只激活已有环境。
@@ -36,12 +37,11 @@ if [[ "$SAVE_PNG" == 1 ]]; then opts+=(--save_png); elif [[ "$SAVE_PNG" != 0 ]];
 # 启动前校验训练目录和指定权重；每次测试都创建独立输出目录。
 command -v "$PYTHON_BIN" >/dev/null
 # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
-RUN_DIR="$(cd -- "$RUN_DIR" && pwd)"
-[[ -f "$RUN_DIR/config.json" ]] || { echo "[ERROR] Missing config.json: $RUN_DIR" >&2; exit 1; }
-DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")"
-[[ -f "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" ]] || { echo "[ERROR] Missing checkpoint: ${CHECKPOINT:-$DEFAULT_CHECKPOINT}" >&2; exit 1; }
+RUN_DIR="$(cd -- "$RUN_DIR" && pwd)" || { report_preflight_failure training_run "$RUN_DIR" "Cannot access training run directory"; exit 1; }
+[[ -f "$RUN_DIR/config.json" ]] || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Missing training config"; exit 1; }
+DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")" || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Cannot read training config or resolve final checkpoint; inspect terminal traceback"; exit 1; }
+[[ -f "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" ]] || { report_preflight_failure checkpoint_deserialize "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" "Missing checkpoint"; exit 1; }
 mkdir -p -- "$RUN_DIR/test"
 RESULT_DIR="$(mktemp -d "$RUN_DIR/test/$(date +%Y%m%d%H%M%S)_XXXXXX")"
 LOG_FILE="$RESULT_DIR/test.log"
-source "$PROJECT_DIR/background_job.bash"
 launch_background "$LOG_FILE" "$RESULT_DIR" "$PYTHON_BIN" -u test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --result_dir "$RESULT_DIR" --num_classes 9 --img_size 224 --save_prediction "${opts[@]}"

@@ -8,6 +8,7 @@
 import os
 import yaml
 from project_paths import DEFAULT_PRETRAINED
+from file_load_audit import file_load
 from yacs.config import CfgNode as CN
 
 _C = CN()
@@ -175,8 +176,9 @@ _C.LOCAL_RANK = 0
 
 def _update_config_from_file(config, cfg_file):
     config.defrost()
-    with open(cfg_file, 'r') as f:
-        yaml_cfg = yaml.load(f, Loader=yaml.FullLoader)
+    with file_load("yaml_read", cfg_file):
+        with open(cfg_file, 'r') as f:
+            yaml_cfg = yaml.load(f, Loader=yaml.FullLoader)
 
     for cfg in yaml_cfg.setdefault('BASE', ['']):
         if cfg:
@@ -184,7 +186,8 @@ def _update_config_from_file(config, cfg_file):
                 config, os.path.join(os.path.dirname(cfg_file), cfg)
             )
     print('=> merge config from {}'.format(cfg_file))
-    config.merge_from_file(cfg_file)
+    with file_load("yaml_merge", cfg_file):
+        config.merge_from_file(cfg_file)
     config.freeze()
 
 

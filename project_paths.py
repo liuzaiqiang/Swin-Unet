@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 from datetime import datetime
+from file_load_audit import file_load, load_ok
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SHARED_ROOT = PROJECT_ROOT.joinpath("..", "..", "..", "..").resolve()
@@ -25,21 +26,24 @@ def check_splits(list_dir):
     """原论文协议：18训练病例、12测试病例；不要求 val.txt。"""
     for name, expected in OFFICIAL_CASES.items():
         path = Path(list_dir) / (name + ".txt")
-        lines = [s.strip() for s in path.read_text().splitlines() if s.strip()]
-        if not lines or len(set(lines)) != len(lines):
-            raise ValueError("Empty or duplicate split: " + str(path))
-        ids = set()
-        for line in lines:
-            pattern = r"(case\d+)_slice\d+(?:\.npz)?" if name == "train" else r"(case\d+)"
-            m = re.fullmatch(pattern, line)
-            if m is None:
-                raise ValueError("Unsupported Synapse manifest entry: " + line)
-            ids.add(m.group(1))
-        if ids != expected:
-            raise ValueError("Official split mismatch {}: missing={}, extra={}".format(
-                name, sorted(expected - ids), sorted(ids - expected)))
-        if name == "test_vol" and len(lines) != 12:
-            raise ValueError("Expected exactly 12 test volumes")
+        with file_load("split_manifest", path, report_success=False):
+            lines = [s.strip() for s in path.read_text().splitlines() if s.strip()]
+            if not lines or len(set(lines)) != len(lines):
+                raise ValueError("Empty or duplicate split: " + str(path))
+            ids = set()
+            for line in lines:
+                pattern = r"(case\d+)_slice\d+(?:\.npz)?" if name == "train" else r"(case\d+)"
+                m = re.fullmatch(pattern, line)
+                if m is None:
+                    raise ValueError("Unsupported Synapse manifest entry: " + line)
+                ids.add(m.group(1))
+            if ids != expected:
+                raise ValueError("Official split mismatch {}: missing={}, extra={}".format(
+                    name, sorted(expected - ids), sorted(ids - expected)))
+            if name == "test_vol" and len(lines) != 12:
+                raise ValueError("Expected exactly 12 test volumes")
+        load_ok("split_manifest", path, "entries={} cases={} official_split_verified=true".format(len(lines), len(ids)))
+
 
 def reserve_run_dir(args):
     """以实际生效学习率等参数构建目录，独立时间戳防止覆盖旧实验。"""
@@ -64,9 +68,10 @@ def reserve_run_dir(args):
 def sha256_file(path):
     import hashlib
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+    with file_load("sha256_read", path, report_success=False):
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
     return digest.hexdigest()
 
 def manifest_hashes(list_dir):

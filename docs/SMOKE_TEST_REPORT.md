@@ -57,3 +57,5 @@
 本轮元数据增强：源码修改与远程提交；真实3090Ti、Conda、真实Synapse训练/测试均未执行。不得将此前的模拟验收视为本次实际模型验收。
 
 本轮新增 run_metadata.py 隔离 CPU 实测：git hash-object=b180d10949ea0459c5fe57446e42c7f9db839648 与远程Blob一致；JSON写入、UTF-8实验目的、SGD默认值序列化、日志同步输出、Torch CPU RNG不变、环境变量允许列表及拒绝覆盖旧JSON均PASS。测试为PyTorch CPU环境，不是目标Conda版本；完整Shell启动与CUDA/真实数据仍NOT RUN。
+
+文件加载审计：本地 CPU 环境 file_load_audit.py 的 git hash-object=7d88bd2de1391e44672e304c7eed103aebb4688c，与拟提交Tree中的Blob一致。早期日志复制、同路径成功去重、缺失文件异常原样抛出、CPU Linear严格权重加载、3轮×2 DataLoader workers的主进程去重均PASS。真实Synapse数据、目标Conda/GPU、完整入口未运行。新增Shell预检缺失权重/配置时生成 logs/launch_failure_*.log，尚未在目标服务器执行。

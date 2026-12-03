@@ -17,6 +17,7 @@ from tqdm import tqdm
 from utils import DiceLoss
 from synapse_online_eval import OnlineTopN
 from run_metadata import persist_json
+from file_load_audit import file_load, log_batch_files
 from pathlib import Path
 import time
 
@@ -81,6 +82,7 @@ def trainer_synapse(args, model, snapshot_path):
         batch_ce_loss = 0
         for i_batch, sampled_batch in tqdm(enumerate(islice(train_loader, train_batches)), desc=f"Train: {epoch_num}", total=train_batches,
                                            leave=False):
+            log_batch_files(sampled_batch, "train")
             image_batch, label_batch = sampled_batch['image'], sampled_batch['label']
             image_batch, label_batch = image_batch.cuda(), label_batch.cuda()
             outputs = model(image_batch)
@@ -145,7 +147,11 @@ def trainer_synapse(args, model, snapshot_path):
         with torch.no_grad():
             reference = model(image_batch[:1]).detach().cpu()
             snapshot = os.path.join(snapshot_path, 'epoch_0.pth')
-            model.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
+            with file_load("smoke_checkpoint_deserialize", snapshot):
+                smoke_state = torch.load(snapshot, map_location='cpu')
+            with file_load("smoke_checkpoint_apply_strict", snapshot):
+                model.load_state_dict(smoke_state, strict=True)
+            del smoke_state
             restored = model(image_batch[:1]).detach().cpu()
             torch.testing.assert_close(reference, restored, rtol=1e-5, atol=1e-6)
         logging.info("SMOKE TEST: finite gradient, parameter update and strict checkpoint reload checks completed")
