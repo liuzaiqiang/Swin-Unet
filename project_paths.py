@@ -53,3 +53,27 @@ def sha256_file(path):
 def manifest_hashes(list_dir):
     return {name: sha256_file(Path(list_dir) / (name + ".txt"))
             for name in ("train", "val", "test_vol")}
+
+def effective_base_lr(base_lr, batch_size):
+    """保持原训练入口的学习率缩放规则，供 Shell 预留目录共同调用。"""
+    return base_lr * (batch_size / 24) if batch_size != 24 and batch_size % 6 == 0 else base_lr
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Reserve a unique training run before nohup")
+    parser.add_argument("--output_dir", required=True)
+    parser.add_argument("--batch_size", type=int, required=True)
+    parser.add_argument("--max_epochs", type=int, required=True)
+    parser.add_argument("--base_lr", type=float, required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--smoke_test", type=int, choices=[0, 1], required=True)
+    args = parser.parse_args()
+    if args.batch_size < 1 or args.max_epochs < 1:
+        parser.error("batch_size and max_epochs must be positive")
+    args.dataset = "Synapse"
+    args.img_size = 224
+    args.base_lr = effective_base_lr(args.base_lr, args.batch_size)
+    if args.smoke_test:
+        args.output_dir = str(Path(args.output_dir) / "SMOKE_TEST")
+        args.max_epochs = 1
+    print(reserve_run_dir(args))

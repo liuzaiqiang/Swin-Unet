@@ -11,3 +11,5 @@
 第二轮：增设数据列表和权重 SHA256、训练配置快照测试恢复、病例 CSV、EMCAD overlay 同款可选 PNG。仅路径模块原 blob 四项隔离测试 PASS，新增动态流程 NOT RUN。
 
 第三轮新增独立短训练入口，有限梯度、参数更新检查及同一实例 checkpoint 重载输出比较；正式测试拒绝冒烟权重。真实 GPU 测试 NOT RUN。
+
+第四轮：两份 Shell 默认后台启动；新增 background_job.bash 公共函数，记录实际 Python PID、监控进程 PID、任务退出码和完整命令；Python 入口支持预留实验目录，训练日志集中 logs/，测试使用独立结果目录。保留原有超参数、模型和损失，不改变数据划分。

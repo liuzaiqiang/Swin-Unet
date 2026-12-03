@@ -3,7 +3,7 @@ import os
 import random
 import json
 from pathlib import Path
-from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir, manifest_hashes, sha256_file
+from project_paths import PROJECT_ROOT, SYNAPSE_ROOT, SYNAPSE_LIST, check_splits, reserve_run_dir, manifest_hashes, sha256_file, effective_base_lr
 import numpy as np
 import torch
 import torch.backends.cudnn as cudnn
@@ -21,6 +21,7 @@ parser.add_argument('--list_dir', type=str,
 parser.add_argument('--num_classes', type=int,
                     default=9, help='output channel of network')
 parser.add_argument('--output_dir', type=str, default=str(PROJECT_ROOT / 'model_pth'), help='output root')
+parser.add_argument('--run_dir', type=str, default=None, help='unique directory reserved by launcher')
 parser.add_argument('--max_iterations', type=int,
                     default=30000, help='maximum epoch number to train')
 parser.add_argument('--max_epochs', type=int,
@@ -92,14 +93,19 @@ if __name__ == "__main__":
     if not config.MODEL.PRETRAIN_CKPT or not Path(config.MODEL.PRETRAIN_CKPT).is_file():
         raise FileNotFoundError(str(config.MODEL.PRETRAIN_CKPT))
 
-    if args.batch_size != 24 and args.batch_size % 6 == 0:
-        args.base_lr *= args.batch_size / 24
+    args.base_lr = effective_base_lr(args.base_lr, args.batch_size)
     if args.smoke_test:
         args.output_dir = str(Path(args.output_dir) / "SMOKE_TEST")
         args.max_epochs = 1
         args.eval_interval = 1
-    args.output_dir = reserve_run_dir(args)
-    with open(os.path.join(args.output_dir, "config.json"), "w") as handle:
+    if args.run_dir is None:
+        args.output_dir = reserve_run_dir(args)
+    else:
+        reserved = Path(args.run_dir).expanduser().resolve()
+        if not reserved.is_dir():
+            raise FileNotFoundError(str(reserved))
+        args.output_dir = str(reserved)
+    with open(os.path.join(args.output_dir, "config.json"), "x") as handle:
         json.dump({"args": vars(args), "model_config_yaml": config.dump(),
                    "manifest_sha256": manifest_hashes(args.list_dir),
                    "pretrained_sha256": sha256_file(config.MODEL.PRETRAIN_CKPT),

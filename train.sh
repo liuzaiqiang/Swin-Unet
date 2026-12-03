@@ -23,4 +23,14 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 opts=()
 if [[ -n "${PRETRAINED_WEIGHT:-}" ]]; then opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT"); fi
 if [[ "$SMOKE_TEST" == 1 ]]; then opts=(--smoke_test "${opts[@]}"); elif [[ "$SMOKE_TEST" != 0 ]]; then echo 'SMOKE_TEST must be 0 or 1' >&2; exit 2; fi
-exec "$PYTHON_BIN" train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" "${opts[@]}"
+# 启动前预留实验目录：实际学习率和冒烟 epoch 与 Python 使用同一规则。
+command -v "$PYTHON_BIN" >/dev/null
+[[ -f "$CFG" ]] || { echo "[ERROR] Missing config: $CFG" >&2; exit 1; }
+RUN_DIR="$("$PYTHON_BIN" project_paths.py --output_dir "$OUTPUT_ROOT" --batch_size "$BATCH_SIZE" --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --seed "$SEED" --smoke_test "$SMOKE_TEST")"
+# 与 EMCAD 一致：训练终端完整日志集中到项目根目录 logs，PID 随权重目录。
+LOG_DIR="$PROJECT_DIR/logs"
+mkdir -p -- "$LOG_DIR"
+LOG_FILE="$LOG_DIR/train_Synapse_swin_tiny_lite_img224_bs${BATCH_SIZE}_seed${SEED}_lr${BASE_LR}_ep${MAX_EPOCHS}_smoke${SMOKE_TEST}_$(basename "$RUN_DIR").log"
+printf '%s\n' "$LOG_FILE" > "$RUN_DIR/launcher_log_path.txt"
+source "$PROJECT_DIR/background_job.bash"
+launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" "${opts[@]}"

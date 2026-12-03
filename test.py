@@ -33,6 +33,7 @@ parser.add_argument('--num_classes', type=int,
 parser.add_argument('--list_dir', type=str,
                     default=str(SYNAPSE_LIST), help='list dir')
 parser.add_argument('--output_dir', type=str, required=True, help='exact training run directory')
+parser.add_argument('--result_dir', type=str, default=None, help='unique test directory reserved by launcher')
 parser.add_argument('--checkpoint', type=str, default=None, help='explicit checkpoint; default best_model.pth in run directory')
 parser.add_argument('--max_iterations', type=int, default=30000, help='maximum epoch number to train')
 parser.add_argument('--max_epochs', type=int, default=150, help='maximum epoch number to train')
@@ -145,8 +146,15 @@ if __name__ == "__main__":
     print("self trained swin unet", msg)
     snapshot_name = snapshot.split('/')[-1]
 
-    log_folder = os.path.join(args.output_dir, 'test', datetime.now().strftime('%Y%m%d%H%M%S%f'))
-    os.makedirs(log_folder, exist_ok=False)
+    if args.result_dir is None:
+        log_folder = os.path.join(args.output_dir, 'test', datetime.now().strftime('%Y%m%d%H%M%S%f'))
+        os.makedirs(log_folder, exist_ok=False)
+    else:
+        log_folder = str(Path(args.result_dir).expanduser().resolve())
+        if not Path(log_folder).is_dir():
+            raise FileNotFoundError(log_folder)
+        if (Path(log_folder) / 'case_metrics.csv').exists() or (Path(log_folder) / 'predictions').exists():
+            raise FileExistsError(log_folder)
     args.result_dir = log_folder
     logging.basicConfig(filename=log_folder + '/' + snapshot_name + ".log", level=logging.INFO,
                         format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
