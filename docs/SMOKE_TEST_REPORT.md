@@ -32,3 +32,11 @@
 第五轮：此前独立验证流程已被作者协议替代。此轮未执行真实数据/GPU或环境安装；不能沿用旧三划分验收结论。新冒烟测试仅两个训练Batch及同实例权重重载，不涉及测试集。
 
 第六轮：GitHub API可访问，隔离执行容器git ls-remote因DNS无法解析github.com失败，未在本地完整克隆或运行本分支。依赖约束依据官方文档修正，但未实际安装。
+
+## 第七轮真实隔离测试
+通过 GitHub API 读取 project_paths.py，再将完整源码同步至隔离 Linux 容器。git hash-object 核对为 54999831edc0b178b8af81f81276fbfb3f28d243，与远程 blob 一致。实际运行 Python 测试结果：
+- PASS：模拟嵌套四级项目，SHARED_ROOT 与 DEFAULT_PRETRAINED 均正确。
+- PASS：模拟18/12官方患者名单，无 val.txt 仍通过，SHA256只包含两份正式清单。
+- PASS：训练名单混入测试患者时拒绝。
+- PASS：实际调用路径CLI，batch12、base_lr0.05、smoke=1 得到 lr_0.025、epochs_1、SMOKE_TEST，连续调用创建不同运行目录。
+上述测试只覆盖路径/名单校验/实验目录，不使用真实医学数据、权重、GPU；全部Shell及模型动态验收仍未执行。完整仓库克隆被容器DNS阻断。

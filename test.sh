@@ -17,8 +17,10 @@ CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 # 参数详解（CUDA_VISIBLE_DEVICES）：指定当前任务可见的物理 GPU 序号，默认0。对于双卡3090Ti服务器，可在启动前设为1使用第二张卡；Python 进程内部的 cuda:0 指的是可见列表中的第一张设备，不一定是物理编号0。该变量在导入 torch 之前设置并由 nohup 子进程继承。当前单卡训练接口不支持随意将两个编号传入后就声称使用多GPU分布式训练。使用 nvidia-smi 核对设备和显存占用，避免多个任务抢占同一张卡。显卡功率、驱动稳定性以及服务器重启不由该参数控制。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 默认严格加载 config.json 指定的最终轮次权重；不根据测试集指标挑选权重。
+# CHECKPOINT：可选的完整分割模型权重路径。默认留空，由指定 RUN_DIR 下的 config.json 读取实际训练轮次，再选择固定最终轮次，例如150轮时选择 epoch_149.pth。它不是分类预训练文件，也不应自动搜索最近生成或测试Dice最高的权重。显式设置仅用于预先约定的检查点评价、复现核对等场景，不能依据12例测试集的反馈挑选权重后报告为无偏结果。测试时使用训练配置恢复模型结构并严格加载参数，以防通道数、类别数及网络配置不匹配。任何指定权重都应与 RUN_DIR 中的训练配置一致，旧协议和冒烟产物不能用于当前正式评价。
+CHECKPOINT="${CHECKPOINT:-}"
 opts=()
-if [[ -n "${CHECKPOINT:-}" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi
+if [[ -n "$CHECKPOINT" ]]; then opts=(--checkpoint "$CHECKPOINT"); fi
 # SAVE_PNG=1 时使用 EMCAD 同款 overlay 函数；默认仅保存无损预测避免磁盘开销。
 # 参数详解（SAVE_PNG）：是否额外生成彩色预测与真值叠加图片，0默认只保存无损NPZ，1使用与指定 EMCAD 分支相同的 overlay 函数、颜色字典、透明度和DPI。这个选项只控制磁盘输出，不应改变参与指标计算的类别掩膜。全病例逐切片绘制300DPI会消耗CPU时间和磁盘空间，若仅需要论文少数样本可先保存无损预测再离线渲染。应使用相同病例ID、切片ID及器官颜色比较各模型。绘图后必须关闭 Matplotlib figure，防止大量切片持续占用内存。不能为了美观额外修改预测边界。
 SAVE_PNG="${SAVE_PNG:-0}"

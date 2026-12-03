@@ -33,8 +33,10 @@ SMOKE_TEST="${SMOKE_TEST:-0}"
 # 参数详解（CUDA_VISIBLE_DEVICES）：指定当前任务可见的物理 GPU 序号，默认0。对于双卡3090Ti服务器，可在启动前设为1使用第二张卡；Python 进程内部的 cuda:0 指的是可见列表中的第一张设备，不一定是物理编号0。该变量在导入 torch 之前设置并由 nohup 子进程继承。当前单卡训练接口不支持随意将两个编号传入后就声称使用多GPU分布式训练。使用 nvidia-smi 核对设备和显存占用，避免多个任务抢占同一张卡。显卡功率、驱动稳定性以及服务器重启不由该参数控制。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 若给出预训练路径，则经 YACS opts 传给实际模型；缺失权重直接失败。
-opts=()
-if [[ -n "${PRETRAINED_WEIGHT:-}" ]]; then opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT"); fi
+# PRETRAINED_WEIGHT：训练开始前加载的 Swin-T 分类预训练文件。它与训练完成后保存的 epoch_149.pth 是两种不同权重，前者从公开预训练模型初始化特征提取与对称解码层，后者包含当前医学分割任务优化后的全部模型参数。默认路径从项目根目录上四级进入 pretrained_pth/swin，与 Python config.py 的默认保持一致；若服务器实际目录不同，可通过环境变量显式指定绝对路径。不得为了方便而将其与 EMCAD 的 PVT 权重混用，也不应将缺失文件静默替换为随机初始化。文件名相同不代表内容一致，训练配置会记录其 SHA256，预训练加载过程需检查键名、张量形状和实际匹配参数。默认路径下缺文件时直接报错，不启动后台训练。
+PRETRAINED_WEIGHT="${PRETRAINED_WEIGHT:-$PROJECT_DIR/../../../../pretrained_pth/swin/swin_tiny_patch4_window7_224.pth}"
+[[ -f "$PRETRAINED_WEIGHT" ]] || { echo "[ERROR] Missing pretrained weight: $PRETRAINED_WEIGHT" >&2; exit 1; }
+opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT")
 if [[ "$SMOKE_TEST" == 1 ]]; then opts=(--smoke_test "${opts[@]}"); elif [[ "$SMOKE_TEST" != 0 ]]; then echo 'SMOKE_TEST must be 0 or 1' >&2; exit 2; fi
 # 启动前预留实验目录：实际学习率和冒烟 epoch 与 Python 使用同一规则。
 command -v "$PYTHON_BIN" >/dev/null
