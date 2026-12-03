@@ -20,7 +20,7 @@ SYNAPSE_TOPK_SIZE="${SYNAPSE_TOPK_SIZE:-6}"
 SYNAPSE_TOPK_DICE_THRESHOLD="${SYNAPSE_TOPK_DICE_THRESHOLD:-0.0}"
 # VOLUME_PATH 为只读在线评价用完整病例目录，与正式测试共享上四级 data 路径；不是训练NPZ目录。
 VOLUME_PATH="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}"
-# 优先沿用当前已经激活的 Conda Python；可以显式指定其他解释器。
+# 默认使用上述自动激活环境内的解释器；显式 PYTHON_BIN 可覆盖，请保证仍属于该环境。
 # 参数详解（PYTHON_BIN）：实际执行训练、测试和轻量级路径预留的 Python 解释器，默认取当前 PATH 中的 python，所以启动任务之前应先 conda activate swin_unet。若服务器维护多个 Conda 环境，也可将此变量设为某个环境的 Python 绝对路径。不要将它指向 base 环境中的 Python，否则 torch、timm、numpy 等依赖可能加载错误。命令引用必须保持双引号，防止路径中空格产生参数截断。解释器能运行不等于 CUDA 可用；安装阶段仍需核对 torch 版本、CUDA runtime 及 GPU 的实际前后向。nohup 会继承启动时的环境变量和 PATH，退出 SSH 后不会重新激活其他 Conda 环境。
 PYTHON_BIN="${PYTHON_BIN:-$CONDA_ENV_PREFIX/bin/python}"
 # 默认权重与数据都从 Python 的上四级公共路径解析；这里不再拼接 train_npz。

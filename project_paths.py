@@ -82,6 +82,8 @@ if __name__ == "__main__":
     parser.add_argument("--synapse_topk_dice_threshold", type=float, default=0.0)
     parser.add_argument("--smoke_test", type=int, choices=[0, 1], required=True)
     args = parser.parse_args()
+    from synapse_topk import validate_topk_config
+    validate_topk_config(args.synapse_topk_enabled, args.synapse_topk_size, args.synapse_topk_dice_threshold)
     if args.batch_size < 1 or args.max_epochs < 1:
         parser.error("batch_size and max_epochs must be positive")
     args.dataset = "Synapse"

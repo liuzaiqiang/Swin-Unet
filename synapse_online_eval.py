@@ -74,6 +74,7 @@ class OnlineTopN:
         append_csv(self.root / "validation_metrics.csv", {"epoch": epoch, "mean_dice": dice,
                    "selection_split": "test_vol", "elapsed_seconds": elapsed})
         logging.info("TOPN_DICE epoch=%d dice=%.6f", epoch, dice)
+        append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "dice_only", "elapsed_seconds": elapsed, "full_evaluation_count": self.full_count})
         if not a.synapse_topk_enabled:
             # Match reference's disabled TopN mode, while retaining fixed-final checkpoint.
             if dice > self.best:
@@ -84,6 +85,7 @@ class OnlineTopN:
             return
         metrics, full_elapsed = evaluate(a, model, full=True)
         self.full_count += 1
+        append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "full_metrics", "elapsed_seconds": full_elapsed, "full_evaluation_count": self.full_count})
         if metrics["mean_dice"] is None or not np.isclose(dice, metrics["mean_dice"], rtol=0, atol=1e-10):
             raise RuntimeError("Dice-only/full evaluation mismatch; inspect determinism")
         filename = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])

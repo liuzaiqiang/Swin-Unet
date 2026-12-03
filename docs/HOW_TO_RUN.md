@@ -18,3 +18,5 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 ## 在线 TopN（新需求覆盖此前“不在线观察”描述）
 默认每轮训练后只读完整12病例 Dice；符合阈值和排名才重新完整评价 Dice/HD95/IoU/ASSD，权重名 epoch_001_dice_XX.XXXX_hd95_XX.XXXX.pth（轮次从1开始，Dice百分数，HD95网格单位）。缺失表面时保留 nan/JSON null 与 undefined count，沿用本分支空掩膜策略；ASSD是对称平均表面距离。榜单记录 validation_metrics.csv、synapse_topk_history.csv/.jsonl、synapse_topk_manifest.json。SYNAPSE_ONLINE_EVAL_ENABLED=0 完全关闭在线测试；SYNAPSE_TOPK_ENABLED=0 在线仅保存 best.pth；N默认6，阈值默认0（不同于 EMCAD 84.10）。固定最终轮次权重仍保存；测试默认固定最终轮次，显式 CHECKPOINT 可读取候选。测试集不更新参数，但用于榜单筛选仍属于测试驱动模型选择，不是独立无偏测试。建议论文固定最终权重或独立外部测试。冒烟自动关闭观察。
 训练测试前自动激活 CONDA_BASE（默认 /home/mlf/anaconda3）及 CONDA_ENV_PREFIX（默认该base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。
+
+两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试与在线完整评价现在使用同一四指标函数。EMCAD 原代码的单侧空掩膜约定不同，本分支不复制其错误完美Dice/零距离约定，跨模型比较需统一评价器。候选权重因空表面可能包含 hd95_nan，不能解释为0。新增 synapse_evaluation_timing.csv。

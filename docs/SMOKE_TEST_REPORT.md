@@ -42,3 +42,6 @@
 上述测试只覆盖路径/名单校验/实验目录，不使用真实医学数据、权重、GPU；全部Shell及模型动态验收仍未执行。完整仓库克隆被容器DNS阻断。
 
 在线TopN新增后真实12病例评价、参数只读验证、Conda激活和GPU训练未在目标服务器执行；冒烟仍不读取12例。
+
+## TopN隔离验收
+实际将 synapse_topk.py 与 evaluation_guard.py 完整源码复制到Linux容器，git hash-object 分别为 81dc4e61b14881870f4ea210c205869f7319dbbc、ec6b26595922174ca11d2f13ecbfb9dbd279a6ba，与远程一致。PASS：300轮模拟排名、阈值边界、同分、淘汰、固定轮次文件保留、manifest、未定义HD95命名；PASS：CPU Linear/BatchNorm/Dropout只读前向、参数和Buffer精确一致、模式与Python/NumPy/Torch RNG恢复；PASS：故意原地修改参数时被检测并抛出异常。上述不是实际Swin-Unet、真实数据或GPU验收，也未实测完整Shell和Conda激活。

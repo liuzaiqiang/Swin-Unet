@@ -21,6 +21,7 @@ from config import get_config
 from datasets.dataset_synapse import Synapse_dataset
 from networks.vision_transformer import SwinUnet as ViT_seg
 from utils import test_single_volume
+from evaluation_guard import read_only_evaluation
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--root_path', type=str,
@@ -105,23 +106,24 @@ def inference(args, model, test_save_path=None):
             case_name = split(case_name.split(",")[0])[-1]
         metric_i = test_single_volume(image, label, model, classes=args.num_classes,
                                       patch_size=[args.img_size, args.img_size],
-                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png)
-        for k, (dice, hd95) in enumerate(metric_i, 1):
-            rows.append((case_name, k, ORGAN_NAMES[k-1], dice, hd95))
+                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png, full_metrics=True)
+        for k, (dice, hd95, iou, assd) in enumerate(metric_i, 1):
+            rows.append((case_name, k, ORGAN_NAMES[k-1], dice, hd95, iou, assd))
         metric_list += np.array(metric_i)
         logging.info('idx %d case %s mean_dice %f mean_hd95 %f' % (
             i_batch, case_name, np.mean(metric_i, axis=0)[0], np.mean(metric_i, axis=0)[1]))
     with open(Path(args.result_dir) / 'case_metrics.csv', 'w', newline='') as handle:
         writer = csv.writer(handle)
-        writer.writerow(['case_id','class_id','organ','dice','hd95_grid_units'])
+        writer.writerow(['case_id','class_id','organ','dice','hd95_grid_units','iou','assd_grid_units'])
         writer.writerows(rows)
-    logging.info('Undefined HD95 entries: %d/%d', sum(not np.isfinite(row[-1]) for row in rows), len(rows))
+    logging.info('Undefined HD95 entries: %d/%d', sum(not np.isfinite(row[4]) for row in rows), len(rows))
     metric_list = metric_list / len(db_test)
     for i in range(1, args.num_classes):
         logging.info('Mean class %d (%s) mean_dice %f mean_hd95 %f' % (i, ORGAN_NAMES[i - 1], metric_list[i - 1][0], metric_list[i - 1][1]))
     performance = np.mean(metric_list, axis=0)[0]
     mean_hd95 = np.mean(metric_list, axis=0)[1]
     logging.info('Testing performance in specified checkpoint: mean_dice : %f mean_hd95 : %f' % (performance, mean_hd95))
+    logging.info('mean_iou=%f mean_assd_grid_units=%f', np.mean(metric_list, axis=0)[2], np.mean(metric_list, axis=0)[3])
     return "Testing Finished!"
 
 
@@ -144,7 +146,6 @@ if __name__ == "__main__":
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
 
     snapshot = args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))
-    logging.info("Evaluation checkpoint selected: %s", snapshot)
     if not Path(snapshot).is_file():
         raise FileNotFoundError(snapshot)
     msg = net.load_state_dict(torch.load(snapshot, map_location='cpu'), strict=True)
@@ -165,7 +166,7 @@ if __name__ == "__main__":
                         format='[%(asctime)s.%(msecs)03d] %(message)s', datefmt='%H:%M:%S')
     logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
     logging.info(str(args))
-    logging.info(snapshot_name)
+    logging.info("Evaluation checkpoint selected: %s", snapshot)
 
     if args.is_savenii or args.save_png:
         args.test_save_dir = os.path.join(log_folder, "predictions")
@@ -173,7 +174,8 @@ if __name__ == "__main__":
         os.makedirs(test_save_path, exist_ok=True)
     else:
         test_save_path = None
-    inference(args, net, test_save_path)
+    with read_only_evaluation(net):
+        inference(args, net, test_save_path)
 
 # python train.py --dataset Synapse --cfg $CFG --root_path $DATA_DIR --max_epochs $EPOCH_TIME --output_dir $OUT_DIR --img_size $IMG_SIZE --base_lr $LEARNING_RATE --batch_size $BATCH_SIZE
 # python train.py --output_dir './model_out/datasets' --dataset datasets --img_size 224 --batch_size 32 --cfg configs/swin_tiny_patch4_window7_224_lite.yaml --root_path /media/aicvi/11111bdb-a0c7-4342-9791-36af7eb70fc0/NNUNET_OUTPUT/nnunet_preprocessed/Dataset001_mm/nnUNetPlans_2d_split
