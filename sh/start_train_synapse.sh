@@ -11,6 +11,8 @@ export CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
 export CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-$CONDA_BASE/envs/swin_unet}"
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# 最后一轮保存开关：0 不保存；1 正常结束后仅保存一次 last.pth。
+export SAVE_LAST="${SAVE_LAST:-0}"
 # 在线观察开关：0完全不读取12例，1每轮Dice观察；TopN开关为0时仅记录 best.pth。
 export SYNAPSE_ONLINE_EVAL_ENABLED="${SYNAPSE_ONLINE_EVAL_ENABLED:-1}"
 export SYNAPSE_TOPK_ENABLED="${SYNAPSE_TOPK_ENABLED:-1}"

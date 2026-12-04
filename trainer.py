@@ -1,4 +1,5 @@
 import logging
+import io
 import os
 import random
 import sys
@@ -17,7 +18,7 @@ from tqdm import tqdm
 from utils import DiceLoss
 from synapse_online_eval import OnlineTopN
 from run_metadata import persist_json
-from file_load_audit import file_load, log_batch_files
+from file_load_audit import log_batch_files
 from pathlib import Path
 import time
 
@@ -74,7 +75,7 @@ def trainer_synapse(args, model, snapshot_path):
     })
     iterator = tqdm(range(max_epoch), ncols=70)
     observer = OnlineTopN(args, snapshot_path) if args.synapse_online_eval_enabled and not args.smoke_test else None
-    logging.info('Protocol: author18-12; fixed final checkpoint; online test observation=%s', observer is not None)
+    logging.info("Protocol: author18-12; SAVE_LAST=%d; online test observation=%s", args.save_last, observer is not None)
     for epoch_num in iterator:
         epoch_started = time.perf_counter()
         model.train()
@@ -133,9 +134,8 @@ def trainer_synapse(args, model, snapshot_path):
         logging.info("EPOCH_RUNTIME epoch=%d iterations=%d lr_last=%.10g train_seconds=%.3f",
                      epoch_num + 1, iter_num, optimizer.param_groups[0]["lr"],
                      time.perf_counter() - epoch_started)
-        # 原始2021训练器：训练超过半程后每50轮保存一次，最后一轮必保存。
-        # 预先指定最后一轮为正式评价权重；不查看12例测试指标后挑选模型。
-        if (epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0) or epoch_num == max_epoch - 1:
+        # 保留原作者非最终轮的固定间隔权重；最后一轮只能由 SAVE_LAST 控制。
+        if epoch_num < max_epoch - 1 and epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0:
             snapshot = os.path.join(snapshot_path, "epoch_{}.pth".format(epoch_num))
             torch.save(model.state_dict(), snapshot)
             logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
@@ -146,14 +146,22 @@ def trainer_synapse(args, model, snapshot_path):
         model.eval()
         with torch.no_grad():
             reference = model(image_batch[:1]).detach().cpu()
-            snapshot = os.path.join(snapshot_path, 'epoch_0.pth')
-            with file_load("smoke_checkpoint_deserialize", snapshot):
-                smoke_state = torch.load(snapshot, map_location='cpu')
-            with file_load("smoke_checkpoint_apply_strict", snapshot):
-                model.load_state_dict(smoke_state, strict=True)
+            # 冒烟检查使用内存缓冲区，不绕过 SAVE_LAST 写出最终轮权重。
+            with io.BytesIO() as buffer:
+                torch.save(model.state_dict(), buffer)
+                buffer.seek(0)
+                smoke_state = torch.load(buffer, map_location='cpu')
+            model.load_state_dict(smoke_state, strict=True)
             del smoke_state
             restored = model(image_batch[:1]).detach().cpu()
             torch.testing.assert_close(reference, restored, rtol=1e-5, atol=1e-6)
         logging.info("SMOKE TEST: finite gradient, parameter update and strict checkpoint reload checks completed")
     writer.close()
+    # 不放在 epoch 循环或 finally 中：异常退出不保存，不逐轮覆盖。
+    if args.save_last:
+        snapshot = os.path.join(snapshot_path, "last.pth")
+        torch.save(model.state_dict(), snapshot)
+        logging.info("LAST_CHECKPOINT_SAVED epoch=%d path=%s", max_epoch, snapshot)
+    else:
+        logging.info("LAST_CHECKPOINT_SKIPPED SAVE_LAST=0 epoch=%d", max_epoch)
     return "Training Finished!"

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 从任何目录调用均以仓库根目录为项目锚点；不移动公共数据。
 set -euo pipefail
+# 最后一轮权重：0 不保存；1 全部轮次正常结束后仅保存一次 last.pth。
+SAVE_LAST="${SAVE_LAST:-0}"
+[[ "$SAVE_LAST" =~ ^[01]$ ]] || { echo 'SAVE_LAST must be 0 or 1' >&2; exit 2; }
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
@@ -13,7 +16,7 @@ source "$PROJECT_DIR/conda_env.bash"
 activate_project_env
 # SYNAPSE_ONLINE_EVAL_ENABLED=1 每轮用官方12例只读观察；0 完全不读取测试体数据，恢复论文时期固定轮次训练。它不控制反向传播，训练始终只在18例切片上更新。开启意味着测试集参与权重排名，属于观察性模型选择，不能声称榜单最优值是独立测试结果。冒烟测试强制关闭观察，避免调试访问测试数据。
 SYNAPSE_ONLINE_EVAL_ENABLED="${SYNAPSE_ONLINE_EVAL_ENABLED:-1}"
-# SYNAPSE_TOPK_ENABLED=1 启用两阶段 TopN；0 对应 EMCAD 单 best.pth 模式（仍需在线观察开启）。不论开关如何，原作者固定轮次权重仍保留，正式测试默认最终轮次。
+# SYNAPSE_TOPK_ENABLED=1 启用两阶段 TopN；0 对应 EMCAD 单 best.pth 模式（仍需在线观察开启）。与 SAVE_LAST 独立；正式测试默认读取已启用保存的最后轮权重。
 SYNAPSE_TOPK_ENABLED="${SYNAPSE_TOPK_ENABLED:-1}"
 # SYNAPSE_TOPK_SIZE 指定榜单最多保留多少份候选权重，默认6与参考 EMCAD Shell 一致。榜单未满时达到门槛即可进入，满后须严格超过末位未舍入 Dice；同分不挤掉较早轮次。被淘汰的候选权重仅从本次新建实验目录删除，历史CSV与JSONL永久保留，不影响固定轮次权重。修改N不会改变梯度、优化器或学习率，仅影响保存和额外完整评价次数。
 SYNAPSE_TOPK_SIZE="${SYNAPSE_TOPK_SIZE:-6}"
@@ -38,7 +41,7 @@ CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
 export RUN_PURPOSE
 BATCH_SIZE="${BATCH_SIZE:-24}"
-# 参数详解（MAX_EPOCHS）：完整遍历训练列表的次数，默认150与原作者启动说明一致。每轮包含多少 iteration 取决于2211条训练切片和批大小，最后不足一批的样本也可能参与优化。多训练几轮并不保证测试表现更好，必须在实验开始前确定轮次。当前采用原作者固定轮次保存策略，后半程按50轮间隔保存，最后一轮必保存；内部 epoch 从0开始，150轮对应 epoch_149.pth。冒烟模式会把实际轮次限制为1且最多两批，不可用于正式对比。改变轮次也会改变 polynomial 学习率的衰减周期，所以需要将该参数与训练结果一起记录。
+# 参数详解（MAX_EPOCHS）：完整遍历训练列表的次数，默认150与原作者启动说明一致。每轮包含多少 iteration 取决于2211条训练切片和批大小，最后不足一批的样本也可能参与优化。多训练几轮并不保证测试表现更好，必须在实验开始前确定轮次。当前采用原作者固定轮次保存策略，后半程按50轮间隔保存非最终轮的权重；最终轮仅由 SAVE_LAST 控制，保存时命名 last.pth。冒烟模式会把实际轮次限制为1且最多两批，不可用于正式对比。改变轮次也会改变 polynomial 学习率的衰减周期，所以需要将该参数与训练结果一起记录。
 MAX_EPOCHS="${MAX_EPOCHS:-150}"
 # 参数详解（BASE_LR）：学习率决定每次 SGD 根据梯度和动量更新参数的步幅，默认0.05对应作者批大小24的启动命令。它并非整个训练过程中恒定不变的值，trainer.py 按迭代数执行 polynomial 衰减，并保留作者的批大小缩放规则。需要区分脚本传入的初始值与经过缩放后的有效初始值；实验目录使用后者，终端启动命令则保留前者用于追溯。学习率过大可能导致损失震荡、数值溢出，过小则可能收敛缓慢。不要依据12例测试集的表现反复挑选学习率后再将最好结果宣称为独立测试。
 BASE_LR="${BASE_LR:-0.05}"
@@ -46,13 +49,13 @@ BASE_LR="${BASE_LR:-0.05}"
 SEED="${SEED:-1234}"
 # 参数详解（NUM_WORKERS）：DataLoader 用于并行读取数据的工作进程数，默认8沿用原始训练器配置。它主要影响 CPU 预处理、数据增强及向 GPU 输送数据的速度，不是模型层数或显卡数量。较多 worker 可能占用较多主机内存、共享内存和文件描述符；学校容器若共享内存有限，可显式降低到2或0排查读取错误。0表示主进程同步读取，便于定位数据集异常。不要通过吞掉异常样本来改善速度。每个工作进程需要正确继承随机种子管理，且 NPZ/H5 必须及时关闭，避免数小时训练后资源泄漏。
 NUM_WORKERS="${NUM_WORKERS:-8}"
-# SMOKE_TEST=1：仅两个训练 batch 并重载固定权重；不读取12例测试数据；禁止混入正式实验目录。
-# 参数详解（SMOKE_TEST）：训练前的有限步数工程验收开关，0表示按正式轮次训练，1表示最多两个训练批次、检查有限损失与梯度、确认至少一个参数更新并保存重载固定权重。它不是减少正式实验成本的超参数，也不能以两步训练的 Dice 判断模型优劣。冒烟模式不读取12例测试数据，避免调试过程使用测试反馈；产物独立存储并被正式测试入口拒绝。测试时应尽量采用正式计划的批大小，以排查真实显存需求。启动脚本仍为后台运行，要查看退出码和完整日志才能判断这次冒烟是否实际通过。
+# SMOKE_TEST=1：仅两个训练 batch 并在内存中重载权重；不读取12例测试数据；禁止混入正式实验目录。
+# 参数详解（SMOKE_TEST）：训练前的有限步数工程验收开关，0表示按正式轮次训练，1表示最多两个训练批次、检查有限损失与梯度、确认至少一个参数更新并在内存中序列化及重载权重。它不是减少正式实验成本的超参数，也不能以两步训练的 Dice 判断模型优劣。冒烟模式不读取12例测试数据，避免调试过程使用测试反馈；产物独立存储并被正式测试入口拒绝。测试时应尽量采用正式计划的批大小，以排查真实显存需求。启动脚本仍为后台运行，要查看退出码和完整日志才能判断这次冒烟是否实际通过。
 SMOKE_TEST="${SMOKE_TEST:-0}"
 # 参数详解（CUDA_VISIBLE_DEVICES）：指定当前任务可见的物理 GPU 序号，默认0。对于双卡3090Ti服务器，可在启动前设为1使用第二张卡；Python 进程内部的 cuda:0 指的是可见列表中的第一张设备，不一定是物理编号0。该变量在导入 torch 之前设置并由 nohup 子进程继承。当前单卡训练接口不支持随意将两个编号传入后就声称使用多GPU分布式训练。使用 nvidia-smi 核对设备和显存占用，避免多个任务抢占同一张卡。显卡功率、驱动稳定性以及服务器重启不由该参数控制。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 若给出预训练路径，则经 YACS opts 传给实际模型；缺失权重直接失败。
-# PRETRAINED_WEIGHT：训练开始前加载的 Swin-T 分类预训练文件。它与训练完成后保存的 epoch_149.pth 是两种不同权重，前者从公开预训练模型初始化特征提取与对称解码层，后者包含当前医学分割任务优化后的全部模型参数。默认路径从项目根目录上四级进入 pretrained_pth/swin，与 Python config.py 的默认保持一致；若服务器实际目录不同，可通过环境变量显式指定绝对路径。不得为了方便而将其与 EMCAD 的 PVT 权重混用，也不应将缺失文件静默替换为随机初始化。文件名相同不代表内容一致，训练配置会记录其 SHA256，预训练加载过程需检查键名、张量形状和实际匹配参数。默认路径下缺文件时直接报错，不启动后台训练。
+# PRETRAINED_WEIGHT：训练开始前加载的 Swin-T 分类预训练文件。它与训练完成后可选保存的 last.pth 是两种不同权重，前者从公开预训练模型初始化特征提取与对称解码层，后者包含当前医学分割任务优化后的全部模型参数。默认路径从项目根目录上四级进入 pretrained_pth/swin，与 Python config.py 的默认保持一致；若服务器实际目录不同，可通过环境变量显式指定绝对路径。不得为了方便而将其与 EMCAD 的 PVT 权重混用，也不应将缺失文件静默替换为随机初始化。文件名相同不代表内容一致，训练配置会记录其 SHA256，预训练加载过程需检查键名、张量形状和实际匹配参数。默认路径下缺文件时直接报错，不启动后台训练。
 PRETRAINED_WEIGHT="${PRETRAINED_WEIGHT:-$PROJECT_DIR/../../../../pretrained_pth/swin/swin_tiny_patch4_window7_224.pth}"
 [[ -f "$PRETRAINED_WEIGHT" ]] || { report_preflight_failure pretrained_deserialize "$PRETRAINED_WEIGHT" "Missing pretrained weight"; exit 1; }
 opts=(--opts MODEL.PRETRAIN_CKPT "$PRETRAINED_WEIGHT")
@@ -67,4 +70,4 @@ LOG_DIR="$PROJECT_DIR/logs"
 mkdir -p -- "$LOG_DIR"
 LOG_FILE="$LOG_DIR/train_Synapse_swin_tiny_lite_img224_bs${BATCH_SIZE}_seed${SEED}_lr${BASE_LR}_ep${MAX_EPOCHS}_smoke${SMOKE_TEST}_$(basename "$RUN_DIR").log"
 printf '%s\n' "$LOG_FILE" > "$RUN_DIR/launcher_log_path.txt"
-launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" --volume_path "$VOLUME_PATH" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD" "${opts[@]}"
+launch_background "$LOG_FILE" "$RUN_DIR" "$PYTHON_BIN" -u train.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$OUTPUT_ROOT" --run_dir "$RUN_DIR" --num_classes 9 --img_size 224 --max_epochs "$MAX_EPOCHS" --base_lr "$BASE_LR" --batch_size "$BATCH_SIZE" --seed "$SEED" --num_workers "$NUM_WORKERS" --save_last "$SAVE_LAST" --volume_path "$VOLUME_PATH" --synapse_online_eval_enabled "$SYNAPSE_ONLINE_EVAL_ENABLED" --synapse_topk_enabled "$SYNAPSE_TOPK_ENABLED" --synapse_topk_size "$SYNAPSE_TOPK_SIZE" --synapse_topk_dice_threshold "$SYNAPSE_TOPK_DICE_THRESHOLD" "${opts[@]}"

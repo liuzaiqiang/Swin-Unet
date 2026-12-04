@@ -12,7 +12,10 @@ CONTINUE_ON_ERROR="${CONTINUE_ON_ERROR:-0}"
 TEST_AFTER_TRAIN="${TEST_AFTER_TRAIN:-0}"
 # 可选实验目的，仅用于记录，不参与模型配置、随机种子或评价规则。
 RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
-export CONTINUE_ON_ERROR TEST_AFTER_TRAIN RUN_PURPOSE
+SAVE_LAST="${SAVE_LAST:-0}"
+export CONTINUE_ON_ERROR TEST_AFTER_TRAIN RUN_PURPOSE SAVE_LAST
+[[ "$SAVE_LAST" =~ ^[01]$ ]] || { echo '[ERROR] SAVE_LAST must be 0 or 1' >&2; exit 2; }
+[[ ! ( "$TEST_AFTER_TRAIN" == 1 && "$SAVE_LAST" == 0 ) ]] || { echo '[ERROR] TEST_AFTER_TRAIN=1 requires SAVE_LAST=1' >&2; exit 2; }
 [[ "$CONTINUE_ON_ERROR" =~ ^[01]$ && "$TEST_AFTER_TRAIN" =~ ^[01]$ ]] || { echo '[ERROR] switches must be 0 or 1' >&2; exit 2; }
 [[ ! ( "$TEST_AFTER_TRAIN" == 1 && "${SMOKE_TEST:-0}" == 1 ) ]] || { echo '[ERROR] Smoke weights cannot be formally tested' >&2; exit 2; }
 worker=0
@@ -55,7 +58,7 @@ exec 9>"$lock_dir/gpu_${gpu_key//\//_}.lock"
 flock -n 9 || { echo "[ERROR] Another seed queue is active for GPU selector $gpu_key" >&2; exit 75; }
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
 # 每个队列项（即使 SEED 相同）创建独立实验目录，绝不加载上一项的训练权重。
-printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR"
+printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s save_last=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR" "$SAVE_LAST"
 printf 'run_timestamp\tseed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
 ACTIVE_LAUNCHER=""
 stop_queue() {

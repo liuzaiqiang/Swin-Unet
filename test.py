@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import datetime
 from project_paths import SYNAPSE_ROOT, SYNAPSE_LIST, ORGAN_NAMES, manifest_hashes, check_splits, DEFAULT_CFG
 import argparse
+from checkpoint_policy import resolve_checkpoint
 import csv
 import json
 from yacs.config import CfgNode
@@ -38,7 +39,7 @@ parser.add_argument('--list_dir', type=str,
                     default=str(SYNAPSE_LIST), help='list dir')
 parser.add_argument('--output_dir', type=str, required=True, help='exact training run directory')
 parser.add_argument('--result_dir', type=str, default=None, help='unique test directory reserved by launcher')
-parser.add_argument('--checkpoint', type=str, default=None, help='explicit checkpoint; default fixed final epoch for author18-12')
+parser.add_argument('--checkpoint', type=str, default=None, help='explicit checkpoint; default last.pth (legacy runs: final epoch file)')
 parser.add_argument('--max_iterations', type=int, default=30000, help='maximum epoch number to train')
 parser.add_argument('--max_epochs', type=int, default=150, help='maximum epoch number to train')
 parser.add_argument('--batch_size', type=int, default=24,
@@ -150,7 +151,7 @@ if __name__ == "__main__":
     args.z_spacing = 1  # legacy grid spacing only; no physical metadata inferred
     args.is_pretrain = True
 
-    snapshot = str(Path(args.checkpoint or os.path.join(args.output_dir, 'epoch_{}.pth'.format(run_config['args']['max_epochs'] - 1))).expanduser().resolve())
+    snapshot = str(resolve_checkpoint(args.output_dir, run_config, args.checkpoint))
     if not Path(snapshot).is_file():
         raise FileNotFoundError(snapshot)
     snapshot_name = Path(snapshot).name

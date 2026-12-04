@@ -86,7 +86,7 @@ class OnlineTopN:
         logging.info("TOPN_DICE epoch=%d dice=%.6f", epoch, dice)
         append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "dice_only", "elapsed_seconds": elapsed, "full_evaluation_count": self.full_count})
         if not a.synapse_topk_enabled:
-            # Match reference's disabled TopN mode, while retaining fixed-final checkpoint.
+            # Match reference's disabled TopN mode, independent of optional final checkpoint.
             if dice > self.best:
                 self.best = dice
                 self._save(model, self.root / "best.pth")

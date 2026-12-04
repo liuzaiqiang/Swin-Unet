@@ -24,7 +24,7 @@ CFG="${CFG:-$PROJECT_DIR/configs/swin_tiny_patch4_window7_224_lite.yaml}"
 # 参数详解（CUDA_VISIBLE_DEVICES）：指定当前任务可见的物理 GPU 序号，默认0。对于双卡3090Ti服务器，可在启动前设为1使用第二张卡；Python 进程内部的 cuda:0 指的是可见列表中的第一张设备，不一定是物理编号0。该变量在导入 torch 之前设置并由 nohup 子进程继承。当前单卡训练接口不支持随意将两个编号传入后就声称使用多GPU分布式训练。使用 nvidia-smi 核对设备和显存占用，避免多个任务抢占同一张卡。显卡功率、驱动稳定性以及服务器重启不由该参数控制。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 默认严格加载 config.json 指定的最终轮次权重；不根据测试集指标挑选权重。
-# CHECKPOINT：可选的完整分割模型权重路径。默认留空，由指定 RUN_DIR 下的 config.json 读取实际训练轮次，再选择固定最终轮次，例如150轮时选择 epoch_149.pth。它不是分类预训练文件，也不应自动搜索最近生成或测试Dice最高的权重。显式设置仅用于预先约定的检查点评价、复现核对等场景，不能依据12例测试集的反馈挑选权重后报告为无偏结果。测试时使用训练配置恢复模型结构并严格加载参数，以防通道数、类别数及网络配置不匹配。任何指定权重都应与 RUN_DIR 中的训练配置一致，旧协议和冒烟产物不能用于当前正式评价。
+# CHECKPOINT：可选的完整分割模型权重路径。默认留空，由指定 RUN_DIR 下的 config.json 读取实际训练轮次，新运行 SAVE_LAST=1 选择 last.pth，SAVE_LAST=0 必须显式指定 CHECKPOINT；旧运行仍读取 epoch_{max_epochs-1}.pth。它不是分类预训练文件，也不应自动搜索最近生成或测试Dice最高的权重。显式设置仅用于预先约定的检查点评价、复现核对等场景，不能依据12例测试集的反馈挑选权重后报告为无偏结果。测试时使用训练配置恢复模型结构并严格加载参数，以防通道数、类别数及网络配置不匹配。任何指定权重都应与 RUN_DIR 中的训练配置一致，旧协议和冒烟产物不能用于当前正式评价。
 RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
 export RUN_PURPOSE
 CHECKPOINT="${CHECKPOINT:-}"
@@ -40,8 +40,8 @@ command -v "$PYTHON_BIN" >/dev/null
 REQUESTED_RUN_DIR="$RUN_DIR"
 RUN_DIR="$(cd -- "$REQUESTED_RUN_DIR" && pwd)" || { report_preflight_failure training_run "$REQUESTED_RUN_DIR" "Cannot access training run directory"; exit 1; }
 [[ -f "$RUN_DIR/config.json" ]] || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Missing training config"; exit 1; }
-DEFAULT_CHECKPOINT="$("$PYTHON_BIN" -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); c=json.loads((p/"config.json").read_text()); assert c.get("protocol")=="author18-12_fixed_final_epoch" and not c["args"].get("smoke_test"), "Incompatible protocol or smoke run"; print(p/("epoch_%d.pth"%(c["args"]["max_epochs"]-1)))' "$RUN_DIR")" || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Cannot read training config or resolve final checkpoint; inspect terminal traceback"; exit 1; }
-[[ -f "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" ]] || { report_preflight_failure checkpoint_deserialize "${CHECKPOINT:-$DEFAULT_CHECKPOINT}" "Missing checkpoint"; exit 1; }
+RESOLVED_CHECKPOINT="$("$PYTHON_BIN" "$PROJECT_DIR/checkpoint_policy.py" "$RUN_DIR" "$CHECKPOINT")" || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Cannot resolve checkpoint; inspect terminal traceback (SAVE_LAST=0 requires explicit CHECKPOINT)"; exit 1; }
+[[ -f "$RESOLVED_CHECKPOINT" ]] || { report_preflight_failure checkpoint_deserialize "$RESOLVED_CHECKPOINT" "Missing checkpoint"; exit 1; }
 mkdir -p -- "$RUN_DIR/test"
 RESULT_DIR="$(mktemp -d "$RUN_DIR/test/$(date +%Y%m%d%H%M%S)_XXXXXX")"
 LOG_FILE="$RESULT_DIR/test.log"
