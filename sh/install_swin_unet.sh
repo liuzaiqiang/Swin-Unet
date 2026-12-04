@@ -1,78 +1,102 @@
 #!/usr/bin/env bash
-# 适用 Linux x86_64、RTX 3090 Ti；环境安装不启动正式训练。
+# Linux x86_64 / NVIDIA RTX 3090 Ti。使用已有 Conda，不修改 base，不启动正式训练。
+# 原作者 README: Python 3.7；当前工程兼容候选 Python 3.9 / torch 1.13.1+cu117。
 set -Eeuo pipefail
-# 项目根目录：从 sh/ 上移一级，所有路径均与实际 checkout 对齐。
-# 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
+
+# ==================== 自定义配置（留空自动识别） ====================
+# 可直接编辑下面两个默认值，也可在调用时传入环境变量（优先）。
+# 示例 CONDA_BASE="${CONDA_BASE:-/home/mlf/anaconda3}"
+# 示例 CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX:-/data/conda_envs/swin_unet}"
+CONDA_BASE="${CONDA_BASE:-}"
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX:-}"
+ENV_NAME="${ENV_NAME:-swin_unet}"
+# Python 3.9 与下面固定依赖配套；不随意改为 EMCAD 的环境版本。
+PYTHON_VERSION=3.9
+TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu117}"
+PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.org/simple}"
+# 可选 Conda 单独镜像；为空沿用服务器已有 Conda channels。
+CONDA_MIRROR="${CONDA_MIRROR:-}"
+# 验证时使用哪张 GPU；例如 CUDA_VISIBLE_DEVICES=1。
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+# ==================================================================
+
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT_PATH="$PROJECT_DIR/sh/install_swin_unet.sh"
-# ENV_NAME：独立 Conda 环境名称，默认 swin_unet。已有同名环境则拒绝覆盖。
-# 参数详解（ENV_NAME）：Conda 中单独用于 Swin-Unet 的虚拟环境名称，默认 swin_unet。该名称用于创建和激活环境，安装脚本先查询所有现有环境，发现同名环境就停止而不是删除覆盖，避免破坏正在运行的任务。环境内安装固定版本的 PyTorch、torchvision 及相关依赖，base 仅用于调用 Conda 管理命令。不同模型可以分别维护各自的环境，不要求与 EMCAD 完全一致。若此前安装失败留下部分环境，应先检查日志与已有环境状态，不要直接删除不明来源的环境。安装完成后再执行 conda activate swin_unet。
-ENV_NAME="${ENV_NAME:-swin_unet}"
-# CONDA_BASE：已有 Conda base 目录，默认自动识别；不在 base 安装项目依赖。
-# 参数详解（CONDA_BASE）：已经存在的 Conda 安装根目录，不是具体环境的目录。默认通过 CONDA_EXE 或 conda info --base 获取；如果服务器的非交互 Shell 无法找到 conda，可以显式给出例如 /root/anaconda3 的真实位置。脚本通过 source 该目录下的 etc/profile.d/conda.sh 注册 Conda 的 Shell 函数，之后才能正确执行 conda activate。不会重新安装 Miniconda，也不会在 base 中安装项目包。后台子进程会继承显式设置，避免因为 SSH 关闭而丢失配置。必须确认路径属于当前用户有权限访问的安装。
-CONDA_BASE="${CONDA_BASE:-}"
-# PYTHON_VERSION：原README为3.7；本分支为新版依赖和 legacy 类型标注选择3.9。
-# 参数详解（PYTHON_VERSION）：独立环境的 Python 版本。原作者 README 只要求3.7，未指定精确 torch 版本；当前工程包含更新的类型标注和绘图、医学指标依赖，因此选择3.9作为兼容候选，而不是声称作者原始环境就是3.9。它与选定的 torch1.13.1、torchvision0.14.1 支持范围匹配。版本变化可能导致依赖解析、旧API和数值行为差异，正式论文应记录真实运行环境。安装完成后会执行实际导入及GPU前后向测试，保存依赖清单。若某个包不兼容，应修改明确的版本约束并重新验证，不能随意升级整个环境。
-PYTHON_VERSION=3.9
-# TORCH_INDEX：官方 CUDA 11.7 wheel 下载源，3090 Ti 为 sm_86；需服务器驱动兼容。
-# 参数详解（TORCH_INDEX）：用于获取带 CUDA 11.7 运行时的 PyTorch 官方 wheel 下载源。普通 PyPI 与 CUDA 专用索引的构建可能不同，因此安装脚本显式使用 torch 和 torchvision 的匹配 CUDA 构建。RTX3090Ti 属于 Ampere、计算能力8.6，能够使用适当版本的 CUDA；仍需服务器 NVIDIA 驱动支持所选运行时。该参数不是 CUDA Toolkit 的安装目录，也不会修改系统驱动。网络无法访问时可以设置可信镜像，但须确认下载的确为指定构建。安装后将检查 torch.version.cuda、版本字符串以及实际 GPU 前向反向传播。
-TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu117}"
-# PIP_INDEX_URL：普通依赖下载源，可按服务器网络显式指定。
-# 参数详解（PIP_INDEX_URL）：普通 Python 项目依赖的下载索引，可用可信国内镜像替代默认 PyPI 以适应服务器网络。它主要影响 NumPy、SciPy、MedPy、YACS 和可视化工具等依赖的下载来源，不应覆盖专用 torch CUDA 索引的版本选择。安装脚本只在子进程环境中设置，不改用户全局 pip 配置。依赖文件固定直接依赖版本并通过 pip check 验证声明的依赖关系，但这不等同于所有运行时功能可用。安装失败时查看当前步骤和错误日志，避免从不同环境随意复制包。
-PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.org/simple}"
-# INSTALL_LOG_ROOT：安装日志和进程状态，独立于正式模型权重。
-# 参数详解（INSTALL_LOG_ROOT）：安装脚本的日志根目录，默认项目 sh/logs 下。每次安装创建独立的时间戳加随机后缀目录，保存 install.log、实际后台任务PID、监控进程PID、结束退出码及安装成功后导出的依赖清单。它不保存训练权重、数据或测试结果。安装与训练一样默认 nohup 后台执行，关闭 SSH 后可重新连接查看日志，但服务器重启、平台回收或磁盘不足仍可能中断任务。退出码0才表示脚本所有检查完成；仅看到启动信息不能认为环境安装成功。
 INSTALL_LOG_ROOT="${INSTALL_LOG_ROOT:-$PROJECT_DIR/sh/logs}"
-export ENV_NAME CONDA_BASE TORCH_INDEX PIP_INDEX_URL
-if [[ "${1:-}" != "--foreground" ]]; then
+source "$PROJECT_DIR/conda_env.bash"
+source "$PROJECT_DIR/background_job.bash"
+export ENV_NAME CONDA_BASE CONDA_ENV_PREFIX TORCH_INDEX PIP_INDEX_URL CONDA_MIRROR INSTALL_LOG_ROOT
+
+# 仅打印解析结果，不创建环境、不安装包、无需 GPU，供不同服务器预检。
+if [[ "${1:-}" == --resolve-only ]]; then
+    resolve_project_conda_paths
+    printf 'CONDA_BASE=%s\nCONDA_ENV_PREFIX=%s\nENV_NAME=%s\n' "$CONDA_BASE" "$CONDA_ENV_PREFIX" "$ENV_NAME"
+    exit 0
+fi
+
+if [[ "${1:-}" != --foreground ]]; then
     mkdir -p -- "$INSTALL_LOG_ROOT"
-    # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
-    RUN_DIR="$(mktemp -d "$INSTALL_LOG_ROOT/install_swin_unet_$(date +%Y%m%d%H%M%S)_XXXXXX")"
-    source "$PROJECT_DIR/background_job.bash"
-    launch_background "$RUN_DIR/install.log" "$RUN_DIR" bash "$SCRIPT_PATH" --foreground "$RUN_DIR"
+    RUN_DIR="$(mktemp -d "$INSTALL_LOG_ROOT/install_swin_unet_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
+    JOB_WAIT_FOR_EXIT=0 JOB_RECEIPT_DIR= launch_background "$RUN_DIR/install.log" "$RUN_DIR" bash "$SCRIPT_PATH" --foreground "$RUN_DIR"
     exit
 fi
-# 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
+
 RUN_DIR="${2:?Missing installer log directory}"
 STEP=preflight
-trap 'rc=$?; echo "[ERROR] step=$STEP line=$LINENO exit=$rc" >&2' ERR
-[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]
-if [[ -z "$CONDA_BASE" ]]; then
-    if [[ -n "${CONDA_EXE:-}" && -x "$CONDA_EXE" ]]; then
-        # 参数详解（CONDA_BASE）：已经存在的 Conda 安装根目录，不是具体环境的目录。默认通过 CONDA_EXE 或 conda info --base 获取；如果服务器的非交互 Shell 无法找到 conda，可以显式给出例如 /root/anaconda3 的真实位置。脚本通过 source 该目录下的 etc/profile.d/conda.sh 注册 Conda 的 Shell 函数，之后才能正确执行 conda activate。不会重新安装 Miniconda，也不会在 base 中安装项目包。后台子进程会继承显式设置，避免因为 SSH 关闭而丢失配置。必须确认路径属于当前用户有权限访问的安装。
-        CONDA_BASE="$("$CONDA_EXE" info --base)"
-    else
-        # 参数详解（CONDA_BASE）：已经存在的 Conda 安装根目录，不是具体环境的目录。默认通过 CONDA_EXE 或 conda info --base 获取；如果服务器的非交互 Shell 无法找到 conda，可以显式给出例如 /root/anaconda3 的真实位置。脚本通过 source 该目录下的 etc/profile.d/conda.sh 注册 Conda 的 Shell 函数，之后才能正确执行 conda activate。不会重新安装 Miniconda，也不会在 base 中安装项目包。后台子进程会继承显式设置，避免因为 SSH 关闭而丢失配置。必须确认路径属于当前用户有权限访问的安装。
-        CONDA_BASE="$(conda info --base)"
-    fi
-fi
+trap 'rc=$?; echo "[STEP FAILED] step=$STEP line=$LINENO exit=$rc; inspect $RUN_DIR/install.log" >&2' ERR
+step() {
+    STEP="$1"
+    printf '\n[STEP START] %s %s\n' "$STEP" "$(date '+%F %T %z')"
+}
+# 每个外部安装命令另存阶段日志；pipefail 保留真实失败退出码。
+run_logged() {
+    "$@" 2>&1 | tee -a "$RUN_DIR/${STEP}.log"
+}
+step 01_preflight
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || { echo '[ERROR] Linux x86_64 required' >&2; exit 1; }
+resolve_project_conda_paths
+printf '[INFO] CONDA_BASE=%s\n[INFO] CONDA_ENV_PREFIX=%s\n[INFO] ENV_NAME=%s\n[INFO] PYTHON_VERSION=%s\n[INFO] TORCH_INDEX=%s\n[INFO] PIP_INDEX_URL=%s\n[INFO] CONDA_MIRROR=%s\n' "$CONDA_BASE" "$CONDA_ENV_PREFIX" "$ENV_NAME" "$PYTHON_VERSION" "$TORCH_INDEX" "$PIP_INDEX_URL" "$CONDA_MIRROR"
+# 不覆盖已有、残留或正在使用的任何目标目录，不删除任何环境。
+[[ ! -e "$CONDA_ENV_PREFIX" && ! -L "$CONDA_ENV_PREFIX" ]] || { echo "[ERROR] Target already exists: $CONDA_ENV_PREFIX" >&2; exit 1; }
+command -v nvidia-smi >/dev/null || { echo '[ERROR] nvidia-smi unavailable; check driver' >&2; exit 1; }
+run_logged nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+# CUDA 11.7 的 Linux toolkit 对应驱动 >=515.43.04；最终以前后向实际检查为准。
+# 不安装系统 CUDA Toolkit，不修改驱动。
+set +u
 source "$CONDA_BASE/etc/profile.d/conda.sh"
-# 只检查环境列表，不删除、不覆盖已有环境，避免影响现存实验。
-ENV_JSON="$(conda env list --json)"
-if "$CONDA_BASE/bin/python" -c 'import json,sys,pathlib; sys.exit(0 if any(pathlib.Path(p).name==sys.argv[2] for p in json.loads(sys.argv[1])["envs"]) else 1)' "$ENV_JSON" "$ENV_NAME"; then
-    echo "[ERROR] Environment already exists: $ENV_NAME" >&2
-    exit 1
-fi
-nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
-STEP=create_env
-echo "[STEP] $STEP"
-conda create -y -n "$ENV_NAME" "python=$PYTHON_VERSION" pip
-conda activate "$ENV_NAME"
+set -u
+
+step 02_create_conda_env
+channels=()
+if [[ -n "$CONDA_MIRROR" ]]; then channels=(--override-channels -c "$CONDA_MIRROR"); fi
+run_logged "$CONDA_BASE/bin/conda" create -y --prefix "$CONDA_ENV_PREFIX" "${channels[@]}" "python=$PYTHON_VERSION" pip
+activate_project_env
+[[ "$(realpath -- "$CONDA_PREFIX")" == "$CONDA_ENV_PREFIX" ]] || { echo '[ERROR] Activated wrong environment' >&2; exit 1; }
 unset PYTHONPATH PYTHONHOME
 export PYTHONNOUSERSITE=1 MPLBACKEND=Agg
-STEP=install_pytorch
-echo "[STEP] $STEP"
-python -m pip install --upgrade "pip<25" "setuptools<70" wheel
-python -m pip install --index-url "$TORCH_INDEX" torch==1.13.1+cu117 torchvision==0.14.1+cu117
-STEP=install_dependencies
-echo "[STEP] $STEP"
-python -m pip install -r "$PROJECT_DIR/sh/requirements_swin_unet.txt"
-python -m pip check
-STEP=verify_runtime
-echo "[STEP] $STEP"
+# 不改全局 pip 配置；避免环境中的额外源或约束替换固定 CUDA wheel。
+export PIP_CONFIG_FILE=/dev/null PIP_DEFAULT_TIMEOUT=120 PIP_DISABLE_PIP_VERSION_CHECK=1
+unset PIP_EXTRA_INDEX_URL PIP_FIND_LINKS PIP_NO_INDEX PIP_CONSTRAINT PIP_REQUIREMENT PIP_TARGET PIP_PREFIX PIP_USER
+
+step 03_bootstrap_python_tools
+run_logged python -m pip install --retries 5 --upgrade "pip==24.3.1" "setuptools==69.5.1" "wheel==0.43.0"
+step 04_pytorch_cuda
+# 仅从 CUDA 专用源下载 torch/torchvision；其余依赖使用普通 PyPI。
+WHEEL_DIR="$RUN_DIR/torch_wheels"
+mkdir -p -- "$WHEEL_DIR"
+run_logged python -m pip download --retries 5 --only-binary=:all: --no-deps --index-url "$TORCH_INDEX" --dest "$WHEEL_DIR" torch==1.13.1+cu117 torchvision==0.14.1+cu117
+run_logged python -m pip install --retries 5 -c "$PROJECT_DIR/sh/requirements_swin_unet.txt" "$WHEEL_DIR"/*.whl
+step 05_project_dependencies
+run_logged python -m pip install --retries 5 -c "$PROJECT_DIR/sh/requirements_swin_unet.txt" -r "$PROJECT_DIR/sh/requirements_swin_unet.txt"
+run_logged python -m pip check
+
+step 06_runtime_validation
 cd "$PROJECT_DIR"
-python - <<'PY'
+run_logged python - <<'PY'
 import importlib
+import sys
+import platform
+import numpy as np
 import torch
 import torchvision
 from types import SimpleNamespace
@@ -81,6 +105,9 @@ from networks.vision_transformer import SwinUnet
 for module in ("numpy", "scipy", "h5py", "medpy", "SimpleITK", "timm", "einops", "yacs", "yaml", "tensorboardX", "segmentation_mask_overlay"):
     importlib.import_module(module)
     print("IMPORT PASS:", module)
+assert sys.version_info[:2] == (3, 9), sys.version
+print("Python:", platform.python_version(), "cuDNN:", torch.backends.cudnn.version())
+torch.from_numpy(np.zeros((2, 2), dtype=np.float32)).numpy()
 assert torch.__version__ == "1.13.1+cu117", torch.__version__
 assert torchvision.__version__ == "0.14.1+cu117", torchvision.__version__
 assert torch.cuda.is_available(), "CUDA unavailable"
@@ -96,12 +123,17 @@ x = torch.randn(1, 1, 224, 224, device=device)
 out = net(x)
 assert out.shape == (1, 9, 224, 224) and torch.isfinite(out).all()
 out.square().mean().backward()
-assert any(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
+grads = [p.grad for p in net.parameters() if p.grad is not None]
+assert grads and all(torch.isfinite(g).all().item() for g in grads) and any(g.abs().max().item() > 0 for g in grads)
 torch.cuda.synchronize()
 print("Synthetic model forward/backward PASS; pretrained and real data NOT tested")
 PY
-STEP=manifest
+
+step 07_manifests
 python -m pip freeze > "$RUN_DIR/pip-freeze.txt"
 conda list --explicit > "$RUN_DIR/conda-explicit.txt"
+printf 'CONDA_BASE=%s\nCONDA_ENV_PREFIX=%s\n' "$CONDA_BASE" "$CONDA_ENV_PREFIX" > "$RUN_DIR/conda-paths.txt"
 echo "[INSTALL SUCCESS] $CONDA_PREFIX"
-echo "Use: conda activate $ENV_NAME"
+printf 'Use: conda activate %q\n' "$CONDA_ENV_PREFIX"
+printf 'CONDA_BASE=%s\nCONDA_ENV_PREFIX=%s\n' "$CONDA_BASE" "$CONDA_ENV_PREFIX"
+echo '真实数据、预训练权重及完整训练未在安装阶段验证。'

@@ -3,7 +3,7 @@
 ```bash
 bash sh/install_swin_unet.sh
 # 安装任务结束、job.exit_code=0 后：
-conda activate swin_unet
+conda activate "$(conda info --base)/envs/swin_unet"
 SMOKE_TEST=1 bash sh/start_train_synapse.sh
 # 完整验收后才正式运行：
 bash sh/start_train_synapse.sh
@@ -17,7 +17,7 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 
 ## 在线 TopN（新需求覆盖此前“不在线观察”描述）
 默认每轮训练后只读完整12病例 Dice；符合阈值和排名才重新完整评价 Dice/HD95/IoU/ASSD，权重名 epoch_001_dice_XX.XXXX_hd95_XX.XXXX.pth（轮次从1开始，Dice百分数，HD95网格单位）。缺失表面时保留 nan/JSON null 与 undefined count，沿用本分支空掩膜策略；ASSD是对称平均表面距离。榜单记录 validation_metrics.csv、synapse_topk_history.csv/.jsonl、synapse_topk_manifest.json。SYNAPSE_ONLINE_EVAL_ENABLED=0 完全关闭在线测试；SYNAPSE_TOPK_ENABLED=0 在线仅保存 best.pth；N默认6，阈值默认0（不同于 EMCAD 84.10）。非最终轮固定间隔权重保留；最终权重由 SAVE_LAST 控制，显式 CHECKPOINT 可读取候选。测试集不更新参数，但用于榜单筛选仍属于测试驱动模型选择，不是独立无偏测试。建议论文固定最终权重或独立外部测试。冒烟自动关闭观察。
-训练测试前自动激活 CONDA_BASE（默认 /home/mlf/anaconda3）及 CONDA_ENV_PREFIX（默认该base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。
+训练测试前自动激活 CONDA_BASE（自动识别）及 CONDA_ENV_PREFIX（默认实际base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。
 
 两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试与在线完整评价现在使用同一四指标函数。EMCAD 原代码的单侧空掩膜约定不同，本分支不复制其错误完美Dice/零距离约定，跨模型比较需统一评价器。候选权重因空表面可能包含 hd95_nan，不能解释为0。新增 synapse_evaluation_timing.csv。
 
@@ -49,3 +49,6 @@ FILE_LOAD_OK 在对应读入、解析、校验或参数载入步骤真正完成�
 
 ## 最后一轮权重开关
 `SAVE_LAST=0 bash sh/start_train_synapse.sh`（默认）不生成 last.pth 或最终轮的固定 epoch 文件；`SAVE_LAST=1 bash sh/start_train_synapse.sh` 只在全部轮次正常完成后写入一次 last.pth。best/TopN 及非最终轮原作者间隔权重独立保留，若最后轮满足榜单条件仍可能产生榜单文件。启动参数写入 config.json，日志记录 LAST_CHECKPOINT_SAVED 或 LAST_CHECKPOINT_SKIPPED。异常中断不会进入最后保存分支。队列自动测试必须设置 SAVE_LAST=1；否则启动前报错。若关闭最后保存，独立测试必须显式指定 CHECKPOINT，不自动选择 best/TopN。冒烟重载使用内存，不额外落盘；开启 SAVE_LAST 时其 last.pth 仅在隔离的冒烟目录生成。
+
+## 多服务器安装环境
+安装入口 sh/install_swin_unet.sh 顶部提供 CONDA_BASE、CONDA_ENV_PREFIX、ENV_NAME、TORCH_INDEX、PIP_INDEX_URL、CONDA_MIRROR 和 CUDA_VISIBLE_DEVICES。两条路径留空时按 CONDA_EXE、PATH 中 conda、常见安装目录自动寻找已有 base，并默认使用 base/envs/swin_unet。可先执行 `bash sh/install_swin_unet.sh --resolve-only`，不安装任何包。自定义示例：`CONDA_BASE=/root/miniconda3 CONDA_ENV_PREFIX=/data/envs/swin_unet bash sh/install_swin_unet.sh`；训练、测试、队列同样传递这两个变量，或在各自入口顶部配置。已存在目标目录拒绝覆盖。安装使用 nohup，查看打印的 LOG_FILE、job.pid、job.exit_code；成功后输出 conda-paths.txt、pip-freeze.txt、conda-explicit.txt。阶段日志保存在 sh/logs 的本次安装目录。默认 Python3.9、torch1.13.1+cu117、torchvision0.14.1+cu117 是当前代码兼容候选，不是作者明确锁定版本。真实GPU、数据及预训练验收待服务器执行。

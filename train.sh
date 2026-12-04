@@ -8,10 +8,10 @@ SAVE_LAST="${SAVE_LAST:-0}"
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 source "$PROJECT_DIR/background_job.bash"
-# CONDA_BASE 是已经安装的 Conda 根目录，不是环境目录；每台服务器可分别在此修改或在调用前通过环境变量覆盖。使用 ${VAR-default} 保留显式传入值，空值会触发路径检查失败，防止误用系统 Python。默认沿用你给出的 /home/mlf/anaconda3；其他服务器例如 /root/miniconda3 可直接通过 CONDA_BASE 指定。脚本在预留目录、导入任何 Python 依赖及启动后台任务之前就初始化 Conda，确保实际使用的 Python、torch 与 CUDA 依赖属于目标环境。该过程不会重新创建、删除或修改已有虚拟环境，也不会影响其他终端中已运行的实验。后台任务继承激活后的环境。
-CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
-# CONDA_ENV_PREFIX 是完整的 Conda 环境路径，默认随 base 路径变化并使用 swin_unet 名称。它可以位于其他磁盘，也可以使用任意实际名称，例如 /root/miniconda3/envs/my_swin。显式覆盖两项即可在不同服务器复用同一脚本。该环境必须事先存在且含 conda-meta 和可执行 Python；若缺失则立即停止，绝不自动回退到 base 或系统 Python。启动日志记录激活路径及实际解释器，便于核查训练配置与依赖版本。只有安装脚本负责创建新环境，训练及测试入口只激活已有环境。
-CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-$CONDA_BASE/envs/swin_unet}"
+# 自定义 Conda 路径，留空自动识别；默认环境为实际 base/envs/swin_unet。
+CONDA_BASE="${CONDA_BASE:-}"
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX:-}"
+ENV_NAME="${ENV_NAME:-swin_unet}"
 source "$PROJECT_DIR/conda_env.bash"
 activate_project_env
 # SYNAPSE_ONLINE_EVAL_ENABLED=1 每轮用官方12例只读观察；0 完全不读取测试体数据，恢复论文时期固定轮次训练。它不控制反向传播，训练始终只在18例切片上更新。开启意味着测试集参与权重排名，属于观察性模型选择，不能声称榜单最优值是独立测试结果。冒烟测试强制关闭观察，避免调试访问测试数据。
