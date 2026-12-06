@@ -21,7 +21,7 @@ from tqdm import tqdm
 from config import get_config
 from datasets.dataset_synapse import Synapse_dataset
 from networks.vision_transformer import SwinUnet as ViT_seg
-from utils import test_single_volume
+from utils import test_single_volume, check_synapse_png
 from evaluation_guard import read_only_evaluation
 from run_metadata import environment_snapshot, persist_json, configure_run_logging
 from project_paths import sha256_file
@@ -198,6 +198,9 @@ if __name__ == "__main__":
     if run_config.get("metric_policy") != "author_swin_unet_empty_v1":
         logging.warning("Legacy training metrics used a different empty-mask rule; rerun test before comparing")
     logging.info("Evaluation checkpoint selected: %s", snapshot)
+    if args.save_png:
+        check_synapse_png()
+        logging.info("SYNAPSE_PNG_PREFLIGHT PASS")
 
     if args.is_savenii or args.save_png:
         args.test_save_dir = os.path.join(log_folder, "predictions")
