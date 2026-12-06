@@ -26,7 +26,7 @@ def finite_json(value):
 # 在线观察在每轮结束后对官方12个测试病例只读评价。full=False 时仅计算轻量 Dice，用于判断是否入榜；full=True 时计算每个病例8个器官的 Dice/HD95，为权重命名提供实际指标。这里 full 
 # 不等同于独立测试中的 full_metrics=True（后者还输出 IoU/ASSD）；当前代码明确传 full_metrics=False。每次重新构造测试 loader，batch=1、workers=0，避免预取
 # 大体积导致共享内存压力。请注意，虽然不执行梯度更新，使用测试集筛选最优权重仍然属于测试集模型选择。
-def evaluate(args, model, full):
+def evaluate(args, model, full, organ_out=None):
     # 必须在构造数据加载器之前检查，防止其他数据集误用在线评价。
     if args.dataset != 'Synapse':
         raise ValueError('Online TopN evaluation is exclusive to Synapse')
@@ -61,6 +61,7 @@ def evaluate(args, model, full):
     logging.info("TEST_READ_ONLY_PASS cases=12 metric_mode=%s seconds=%.3f", "dice_hd95" if full else "dice_only", elapsed)
     # 轻量路径返回所有病例与器官的 Dice 宏平均以及耗时。
     if not full:
+        if organ_out is not None:organ_out.extend(data.mean(axis=0).tolist())
         return float(data.mean()), elapsed
     # 沿病例轴求平均，得到每个器官的两项指标。
     per_class = data.mean(axis=0)
@@ -98,7 +99,10 @@ class OnlineTopN:
         if a.dataset != 'Synapse':
             raise ValueError('Online TopN is exclusive to Synapse')
         # 在完整12病例上计算轻量 Dice，得到排序分数及耗时。
-        dice, elapsed = evaluate(a, model, full=False)
+        organ_dice=[]
+        dice, elapsed = evaluate(a, model, full=False, organ_out=organ_dice)
+        from research_diagnostics import append_epoch
+        append_epoch(self.root,epoch,ORGAN_NAMES,organ_dice,scope='shared_test_vol')
         # 持久化每轮 Dice 轨迹，并明确来源是 test_vol，不是独立验证集。
         append_csv(self.root / "validation_metrics.csv", {"epoch": epoch, "mean_dice": dice,
                    "selection_split": "test_vol", "elapsed_seconds": elapsed})

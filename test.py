@@ -113,6 +113,8 @@ if config.DATA.IMG_SIZE != args.img_size or run_config['args']['num_classes'] !=
 # 器官平均、总体平均，并写 CSV 和 JSON。注意当前总体聚合保留原有 np.mean 口径，未定义距离可能传播为NaN；JSON 中转成 null。
 def inference(args, model, test_save_path=None):
     from confusion_counts import sum_counts, format_counts, count_dict
+    from research_diagnostics import Report
+    research=Report(args.result_dir,'Synapse',['background']+list(ORGAN_NAMES))
     # 使用完整病例数据集与 test_vol 清单，不进行随机训练增强。
     db_test = Synapse_dataset(base_dir=args.volume_path, split=args.split_name, list_dir=args.list_dir)
     # 每次仅加载一个病例且 num_workers=0，避免多个完整3D体积预取造成共享内存或 RAM 压力。
@@ -142,7 +144,7 @@ def inference(args, model, test_save_path=None):
         confusion = []
         metric_i = test_single_volume(image, label, model, classes=args.num_classes,
                                       patch_size=[args.img_size, args.img_size],
-                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png, full_metrics=True, confusion_out=confusion)
+                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png, full_metrics=True, confusion_out=confusion, research_report=research)
         # 从标签1开始枚举每个器官的四指标元组，名称取 ORGAN_NAMES[k-1]。
         for k, (dice, hd95, iou, assd) in enumerate(metric_i, 1):
             # 保存原始精度的指标及器官名称，背景不参与。
@@ -200,6 +202,7 @@ def inference(args, model, test_save_path=None):
         "per_case_confusion": {case: count_dict(sum_counts([row[-4:] for row in rows if row[0] == case])) for case, _ in case_means},
         "undefined_assd_count": sum(not np.isfinite(row[6]) for row in rows),
     })
+    research.finish()
     return "Testing Finished!"
 
 
