@@ -118,7 +118,7 @@ def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
 # test_single_volume 实现二维网络的三维病例级评价。输入 DataLoader batch=1，形状通常 [1,D,H,W]。去掉 batch 后遍历 D 个轴向切片；每张图缩放为网络224×224，得到
 # 离散预测后以最近邻恢复原 H×W，并堆回 [D,H,W]。这样模型仍为2D，但 Dice 与表面距离基于完整病例，而不是先计算每张切片 Dice 再平均。Dice-only 用于每轮观察，完整候选评估计算 Dice/HD
 # 95，独立测试额外计算 IoU/ASSD 并可保存预测。输出和日志选择不应改变网络前向或指标定义。
-def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False, full_metrics=False, dice_only=False):
+def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False, full_metrics=False, dice_only=False, confusion_out=None):
     # 记录开始时间，统计病例推理及指标阶段耗时。
     started = time.perf_counter()
     # 去掉 batch 轴、迁移 CPU、断开 autograd 后转 NumPy。不能随意 squeeze 所有维度，否则深度为1时可能丢失病例轴。
@@ -178,6 +178,9 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
         if full_metrics:
             logging.info("CASE_METRIC_ORGAN %s label=%d", case, i)
         # 每次将多类别预测与真值变成某一类的3D二值掩膜，再按指定模式计算指标。
+        if confusion_out is not None:
+            from confusion_counts import confusion_counts
+            confusion_out.append(confusion_counts(prediction == i, label == i))
         metric_list.append(calculate_metric_percase(prediction == i, label == i, full_metrics=full_metrics, dice_only=dice_only))
 
     if full_metrics:

@@ -112,6 +112,7 @@ if config.DATA.IMG_SIZE != args.img_size or run_config['args']['num_classes'] !=
 # 独立测试入口按12个完整3D病例计算8个前景器官的 Dice、HD95、IoU、ASSD。网络本身仍逐张2D切片推理，恢复原始分辨率后堆叠为3D预测，病例级指标在三维体数据上计算。测试完成后集中输出病例平均、病例×器官、
 # 器官平均、总体平均，并写 CSV 和 JSON。注意当前总体聚合保留原有 np.mean 口径，未定义距离可能传播为NaN；JSON 中转成 null。
 def inference(args, model, test_save_path=None):
+    from confusion_counts import sum_counts, format_counts, count_dict
     # 使用完整病例数据集与 test_vol 清单，不进行随机训练增强。
     db_test = Synapse_dataset(base_dir=args.volume_path, split=args.split_name, list_dir=args.list_dir)
     # 每次仅加载一个病例且 num_workers=0，避免多个完整3D体积预取造成共享内存或 RAM 压力。
@@ -138,26 +139,27 @@ def inference(args, model, test_save_path=None):
         # 打印病例开始及实际张量尺寸，帮助判断当前运行进度。
         logging.info("CASE_START %d/%d %s shape=%s", i_batch+1, len(db_test), case_name, tuple(image.shape))
         # 调用通用体积推理，full_metrics=True 返回每个前景器官4项指标；可同时导出 NPZ/PNG。
+        confusion = []
         metric_i = test_single_volume(image, label, model, classes=args.num_classes,
                                       patch_size=[args.img_size, args.img_size],
-                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png, full_metrics=True)
+                                      test_save_path=test_save_path, case=case_name, z_spacing=args.z_spacing, save_png=args.save_png, full_metrics=True, confusion_out=confusion)
         # 从标签1开始枚举每个器官的四指标元组，名称取 ORGAN_NAMES[k-1]。
         for k, (dice, hd95, iou, assd) in enumerate(metric_i, 1):
             # 保存原始精度的指标及器官名称，背景不参与。
-            rows.append((case_name, k, ORGAN_NAMES[k-1], dice, hd95, iou, assd))
+            rows.append((case_name, k, ORGAN_NAMES[k-1], dice, hd95, iou, assd, *confusion[k-1]))
             # 将该器官记录格式化为人可读的百分制 Dice/IoU 和距离指标字符串，稍后集中输出。
-            organ_lines.append("CASE_ORGAN %s class=%d organ=%s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (case_name,k,ORGAN_NAMES[k-1],dice*100,hd95,iou*100,assd))
+            organ_lines.append("CASE_ORGAN %s class=%d organ=%s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (case_name,k,ORGAN_NAMES[k-1],dice*100,hd95,iou*100,assd) + ' ' + format_counts(confusion[k-1]))
         # 累加每个器官的跨病例指标。
         metric_list += np.array(metric_i)
         # 沿器官轴平均得到当前病例四项总体指标，不是按器官体积加权。
         mean = np.mean(metric_i, axis=0)
         # 将病例总体值保存到结构化集合。
         case_means.append((case_name, mean.tolist()))
-        case_lines.append("CASE_MEAN %s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (case_name, mean[0]*100, mean[1], mean[2]*100, mean[3]))
+        case_lines.append("CASE_MEAN %s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (case_name, mean[0]*100, mean[1], mean[2]*100, mean[3]) + ' ' + format_counts(sum_counts(confusion)))
     # 写入病例×器官 CSV，12×8=96组，便于后续绘图与统计。
     with open(Path(args.result_dir) / 'case_metrics.csv', 'w', newline='') as handle:
         writer = csv.writer(handle)
-        writer.writerow(['case_id','class_id','organ','dice','hd95_grid_units','iou','assd_grid_units'])
+        writer.writerow(['case_id','class_id','organ','dice','hd95_grid_units','iou','assd_grid_units','TP','TN','FP','FN'])
         writer.writerows(rows)
     # 构建连续报告开头，先病例总体，再病例×器官，再器官平均。
     report = ["========== SYNAPSE TEST METRICS REPORT ==========", "PART 1: PER CASE MEAN", *case_lines, "PART 2: PER CASE PER ORGAN", *organ_lines, "PART 3: PER ORGAN MEAN"]
@@ -166,7 +168,7 @@ def inference(args, model, test_save_path=None):
     for i in range(1, args.num_classes):
         # 取当前器官的 Dice、HD95、IoU、ASSD。
         d, h, j, a = metric_list[i-1]
-        report.append("ORGAN_MEAN class=%d organ=%s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (i, ORGAN_NAMES[i-1], d*100, h, j*100, a))
+        report.append("ORGAN_MEAN class=%d organ=%s Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (i, ORGAN_NAMES[i-1], d*100, h, j*100, a) + ' ' + format_counts(sum_counts([row[-4:] for row in rows if row[1] == i])))
     # 对8个前景器官的跨病例均值再取平均，得到总体 Dice。
     performance = np.mean(metric_list, axis=0)[0]
     # 以同样方式取得总体 HD95。
@@ -175,7 +177,7 @@ def inference(args, model, test_save_path=None):
     report.append('mean_iou=%f mean_assd_grid_units=%f' % (np.mean(metric_list, axis=0)[2], np.mean(metric_list, axis=0)[3]))
     mean = np.mean(metric_list, axis=0)
     # 在报告中记录病例数量、器官数量与总体四项指标。
-    report.append("TEST_SUMMARY cases=%d organs=%d Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (len(db_test), args.num_classes-1, mean[0]*100, mean[1], mean[2]*100, mean[3]))
+    report.append("TEST_SUMMARY cases=%d organs=%d Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f" % (len(db_test), args.num_classes-1, mean[0]*100, mean[1], mean[2]*100, mean[3]) + ' ' + format_counts(sum_counts([row[-4:] for row in rows])))
     # 记录 HD95 的非有限值数量，方便检查空表面等情况。
     report.append("Undefined HD95 entries: %d/%d" % (sum(not np.isfinite(row[4]) for row in rows), len(rows)))
     # 记录 ASSD 未定义数量；不把 NaN 强行变成0。
@@ -191,8 +193,11 @@ def inference(args, model, test_save_path=None):
         "metric_names": ["dice", "hd95_grid_units", "iou", "assd_grid_units"],
         "cases": len(db_test), "overall": clean(mean),
         "per_case": {case: clean(values) for case, values in case_means},
-        "per_case_organ": [{"case": x[0], "class_id": x[1], "organ": x[2], "metrics": clean(x[3:])} for x in rows],
+        "per_case_organ": [{"case": x[0], "class_id": x[1], "organ": x[2], "metrics": clean(x[3:7]), "confusion": count_dict(x[7:])} for x in rows],
         "per_organ": {name: clean(metric_list[i]) for i, name in enumerate(ORGAN_NAMES)},
+        "overall_confusion": count_dict(sum_counts([row[-4:] for row in rows])),
+        "per_organ_confusion": {name: count_dict(sum_counts([row[-4:] for row in rows if row[2] == name])) for name in ORGAN_NAMES},
+        "per_case_confusion": {case: count_dict(sum_counts([row[-4:] for row in rows if row[0] == case])) for case, _ in case_means},
         "undefined_assd_count": sum(not np.isfinite(row[6]) for row in rows),
     })
     return "Testing Finished!"
