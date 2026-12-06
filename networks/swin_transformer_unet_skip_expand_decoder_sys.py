@@ -682,6 +682,8 @@ class BasicLayer(nn.Module):
 
 
 # 解码器 stage 容器，先执行相应深度的 Swin block，再按构造配置调用 PatchExpand。与编码器不同，其空间分辨率沿解码逐渐增大。源码实际深度由 depths 的反向索引控制，并非 YAML 的 DECODER_DEPTHS 独立字段。
+# 解码 stage 与编码 stage 对称地使用 Swin block，区别是末尾可选 PatchExpand 而非 PatchMerging。实际构造使用 depths 的反向索引，不能把 YAML 中 DECODER
+# _DEPTHS 的存在误解为它一定控制实际层数。
 class BasicLayer_up(nn.Module):
     """ A basic Swin Transformer layer for one stage.
 
@@ -694,8 +696,6 @@ class BasicLayer_up(nn.Module):
         mlp_ratio (float): Ratio of mlp hidden dim to embedding dim.
         qkv_bias (bool, optional): If True, add a learnable bias to query, key, value. Default: True
         qk_scale (float | None, optional): Override default qk scale of head_dim ** -0.5 if set.
-        # 解码 stage 与编码 stage 对称地使用 Swin block，区别是末尾可选 PatchExpand 而非 PatchMerging。实际构造使用 depths 的反向索引，不能把 YAML 中 DECODER
-        # _DEPTHS 的存在误解为它一定控制实际层数。
         drop (float, optional): Dropout rate. Default: 0.0
         attn_drop (float, optional): Attention dropout rate. Default: 0.0
         drop_path (float | tuple[float], optional): Stochastic depth rate. Default: 0.0
