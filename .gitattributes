@@ -1,0 +1,39 @@
+# 自动识别文本文件
+* text=auto
+
+# Linux及深度学习项目源代码
+*.sh text eol=lf
+*.py text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.ini text eol=lf
+*.cfg text eol=lf
+*.toml text eol=lf
+*.csv text eol=lf
+
+# Windows专用脚本
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件禁止换行符转换
+*.pth binary
+*.pt binary
+*.ckpt binary
+*.whl binary
+*.npz binary
+*.npy binary
+*.h5 binary
+*.nii binary
+*.gz binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+
+
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf

@@ -1,0 +1,20 @@
+{
+    "files.eol": "\n",
+    "Codegeex.CompletionDelay": 1,
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    "Codegeex.RepoIndex": true,
+
+    "[shellscript]": {
+        "files.eol": "\n"
+    },
+    "gitlens.currentLine.enabled": false,
+    "gitlens.currentLine.pullRequests.enabled": false,
+
+    "markdown-preview-enhanced.automaticallyShowPreviewOfMarkdownBeingEdited": false,
+
+    "python.defaultInterpreterPath": "D:\\install\\miniconda3\\envs\\sld_emcad\\python.exe"
+
+    
+}
+
