@@ -16,10 +16,10 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 训练Shell会显式解析并检查默认 PRETRAINED_WEIGHT 文件（项目上四级），Python 默认仍一致。新增 [模型中文学习手册](SWIN_UNET_LEARNING_GUIDE.md)，27节，6790个汉字（不含英文及标点）。
 
 ## 在线 TopN（新需求覆盖此前“不在线观察”描述）
-默认每轮训练后只读完整12病例 Dice；符合阈值和排名才重新完整评价 Dice/HD95/IoU/ASSD，权重名 epoch_001_dice_XX.XX_hd95_XX.XX.pth（轮次从1开始，Dice百分数，HD95网格单位）。Dice/HD95 空掩膜使用原作者规则；ASSD 缺失表面保留 nan/JSON null；ASSD是对称平均表面距离。榜单记录 validation_metrics.csv、synapse_topk_history.csv/.jsonl、synapse_topk_manifest.json。SYNAPSE_ONLINE_EVAL_ENABLED=0 完全关闭在线测试；SYNAPSE_TOPK_ENABLED=0 在线仅保存 best.pth；N默认6，阈值默认0（不同于 EMCAD 84.10）。非最终轮固定间隔权重保留；最终权重由 SAVE_LAST 控制，显式 CHECKPOINT 可读取候选。测试集不更新参数，但用于榜单筛选仍属于测试驱动模型选择，不是独立无偏测试。建议论文固定最终权重或独立外部测试。冒烟自动关闭观察。
+默认每轮训练后只读完整12病例 Dice；符合阈值和排名才重新评价 Dice/HD95，权重名 epoch_001_dice_XX.XX_hd95_XX.XX.pth（轮次从1开始，Dice百分数，HD95网格单位）。Dice/HD95 空掩膜使用原作者规则；ASSD 缺失表面保留 nan/JSON null；ASSD是对称平均表面距离。榜单记录 validation_metrics.csv、synapse_topk_history.csv/.jsonl、synapse_topk_manifest.json。SYNAPSE_ONLINE_EVAL_ENABLED=0 完全关闭在线测试；SYNAPSE_TOPK_ENABLED=0 在线仅保存 best.pth；N默认6，阈值默认0（不同于 EMCAD 84.10）。非最终轮固定间隔权重保留；最终权重由 SAVE_LAST 控制，显式 CHECKPOINT 可读取候选。测试集不更新参数，但用于榜单筛选仍属于测试驱动模型选择，不是独立无偏测试。建议论文固定最终权重或独立外部测试。冒烟自动关闭观察。
 训练测试前自动激活 CONDA_BASE（自动识别）及 CONDA_ENV_PREFIX（默认实际base下envs/swin_unet），均可通过环境变量覆盖。安装入口仍负责创建环境，不激活尚未创建的环境。
 
-两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试与在线完整评价现在使用同一四指标函数。恢复 Swin-Unet 原作者单侧空掩膜约定；跨模型比较需明确统一评价器。旧榜单采用不同规则，不可直接比较。新增 synapse_evaluation_timing.csv。
+两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试计算四指标；在线候选仅计算 Dice/HD95，共享原作者 Dice/HD95 口径。恢复 Swin-Unet 原作者单侧空掩膜约定；跨模型比较需明确统一评价器。旧榜单采用不同规则，不可直接比较。新增 synapse_evaluation_timing.csv。
 
 ## 数据集范围（明确限制）
 当前分支仅适配 Synapse。在线 TopN、每轮12例评价、候选权重、排行榜、在线评价路径仅适用于 Synapse。ACDC及任何其他数据集不扩展、不加入TopN；训练入口、专用训练器、在线评价入口及实验路径函数均拒绝非Synapse调用。未来若另行适配其他数据集，应保留各自原作者协议，不复用Synapse在线榜单。
@@ -57,5 +57,7 @@ FILE_LOAD_OK 在对应读入、解析、校验或参数载入步骤真正完成�
 ## 2026-12-06 更新
 - 单次测试可用 `CHECKPOINT=/absolute/path/epoch_210_dice_84.23_hd95_18.45.pth bash sh/start_test_synapse.sh`，自动定位同级 config.json，输出仍在权重目录 test/ 下。
 - train.log 与 epoch_metrics.csv 记录每轮总耗时、显存及损失；不再记录每批 TensorBoard 曲线和图像。首次实际前向记录阶段；model_complexity.json 中作者 FLOPs 不是全网络 FLOPs。
-- 默认每轮 Dice，入榜候选才额外完整计算 HD95/IoU/ASSD；最终测试日志列出病例、器官、汇总。
+- 默认每轮 Dice，入榜候选才额外计算 HD95（不计算 IoU/ASSD）；最终测试日志列出病例、器官、汇总。
 - 当前仅适配 Synapse。
+
+正式测试可加 SAVE_PREDICTION=0 SAVE_PNG=0 只计算指标，避免保存影像；日志输出切片推理进度、指标计算与保存阶段，test_summary.json 保存总体及逐器官结果。

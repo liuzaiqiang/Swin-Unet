@@ -54,6 +54,6 @@ def write_manifest(path, board, size, threshold):
     with temp.open("w", encoding="utf-8") as stream:
         json.dump({"selection_split": "test_vol", "purpose": "observational_only",
                    "topk_size": size, "dice_threshold_percent": threshold,
-                   "ranking_metric": "rank_dice", "entries": board},
+                   "ranking_metric": "rank_dice", "metric_policy": "author_swin_unet_empty_v1", "entries": board},
                   stream, ensure_ascii=False, indent=2, allow_nan=False)
     os.replace(temp, path)

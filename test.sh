@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # 必须显式传入已训练的唯一 Run 目录，防止自动选错权重。
 set -euo pipefail
+if (( $# )); then
+    echo 'Usage: CHECKPOINT=/absolute/path/file.pth CUDA_VISIBLE_DEVICES=0 SAVE_PNG=0 bash sh/start_test_synapse.sh' >&2
+    echo 'Or: RUN_DIR=/absolute/training/run bash sh/start_test_synapse.sh (uses final checkpoint)' >&2
+    echo 'Optional environment variables: CONDA_BASE CONDA_ENV_PREFIX DATA_DIR LIST_DIR SAVE_PNG SAVE_PREDICTION' >&2
+    if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then exit 0; fi
+    echo '[ERROR] Unsupported positional arguments; use the environment variables above.' >&2
+    exit 2
+fi
 # 参数详解（PROJECT_DIR）：项目根目录的绝对路径，是整个工程定位公共资源、配置及输出的基准。使用 BASH_SOURCE 读取脚本文件本身的位置，而非调用者执行命令时的工作目录。根目录启动器直接取脚本父目录，sh 子目录入口需要再上移一级。cd 与 pwd 的组合把相对路径转换成绝对路径。双引号保护目录中的空格及特殊字符；-- 防止目录名称被解释为命令参数。不要在这里硬编码某个服务器用户名。项目迁移到其他服务器时，只要上四级的资源目录仍然符合约定，就无需修改项目源代码。它本身并不代表数据文件夹，不能把项目根目录和共享资源根目录混为一谈。
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
@@ -53,7 +61,15 @@ RUN_DIR="$(cd -- "$REQUESTED_RUN_DIR" && pwd)" || { report_preflight_failure tra
 [[ -f "$RUN_DIR/config.json" ]] || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Missing training config"; exit 1; }
 RESOLVED_CHECKPOINT="$("$PYTHON_BIN" "$PROJECT_DIR/checkpoint_policy.py" "$RUN_DIR" "$CHECKPOINT")" || { report_preflight_failure training_config_json "$RUN_DIR/config.json" "Cannot resolve checkpoint; inspect terminal traceback (SAVE_LAST=0 requires explicit CHECKPOINT)"; exit 1; }
 [[ -f "$RESOLVED_CHECKPOINT" ]] || { report_preflight_failure checkpoint_deserialize "$RESOLVED_CHECKPOINT" "Missing checkpoint"; exit 1; }
+[[ -d "$DATA_DIR" ]] || { report_preflight_failure test_vol "$DATA_DIR" "Missing Synapse H5 directory"; exit 2; }
+[[ -f "$LIST_DIR/train.txt" && -f "$LIST_DIR/test_vol.txt" ]] || { report_preflight_failure split_manifest "$LIST_DIR" "Missing train.txt or test_vol.txt"; exit 2; }
+SAVE_PREDICTION="${SAVE_PREDICTION:-1}"
+case "$SAVE_PREDICTION" in
+    1) opts+=(--save_prediction) ;;
+    0) ;;
+    *) echo '[ERROR] SAVE_PREDICTION must be 0 or 1' >&2; exit 2 ;;
+esac
 mkdir -p -- "$RUN_DIR/test"
 RESULT_DIR="$(mktemp -d "$RUN_DIR/test/$(date +%Y%m%d%H%M%S)_XXXXXX")"
 LOG_FILE="$RESULT_DIR/test.log"
-launch_background "$LOG_FILE" "$RESULT_DIR" "$PYTHON_BIN" -u test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --result_dir "$RESULT_DIR" --save_prediction "${opts[@]}"
+launch_background "$LOG_FILE" "$RESULT_DIR" "$PYTHON_BIN" -u test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --result_dir "$RESULT_DIR" "${opts[@]}"

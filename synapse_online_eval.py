@@ -38,25 +38,22 @@ def evaluate(args, model, full):
             case = sample["case_name"][0]
             values = test_single_volume(sample["image"], sample["label"], model,
                 classes=args.num_classes, patch_size=[args.img_size, args.img_size],
-                case=case, test_save_path=None, dice_only=not full, full_metrics=full)
+                case=case, test_save_path=None, dice_only=not full, full_metrics=False)
             seen.append(case)
             rows.append(values)
-            if full:
-                logging.info("TOPN_FULL_CASE %s %s", case, finite_json(np.asarray(values).tolist()))
         if len(seen) != 12 or set(seen) != OFFICIAL_CASES["test_vol"]:
             raise RuntimeError("Expected exactly the 12 official test cases")
     data = np.asarray(rows, dtype=np.float64)
-    expected = (12, args.num_classes - 1, 4) if full else (12, args.num_classes - 1)
+    expected = (12, args.num_classes - 1, 2) if full else (12, args.num_classes - 1)
     if data.shape != expected:
         raise RuntimeError("Unexpected evaluation shape: " + str(data.shape))
     elapsed = time.perf_counter() - start
-    logging.info("TEST_READ_ONLY_PASS cases=12 full=%s seconds=%.3f", full, elapsed)
+    logging.info("TEST_READ_ONLY_PASS cases=12 metric_mode=%s seconds=%.3f", "dice_hd95" if full else "dice_only", elapsed)
     if not full:
         return float(data.mean()), elapsed
     per_class = data.mean(axis=0)
     mean = finite_json(per_class.mean(axis=0).tolist())
-    return {"mean_dice": mean[0], "mean_hd95": mean[1], "mean_iou": mean[2],
-            "mean_assd": mean[3], "metric_policy": "author_swin_unet_empty_v1", "undefined_hd95_count": int(np.isnan(data[:,:,1]).sum()),
+    return {"mean_dice": mean[0], "mean_hd95": mean[1], "metric_names": ["dice", "hd95"], "metric_policy": "author_swin_unet_empty_v1", "undefined_hd95_count": int(np.isnan(data[:,:,1]).sum()),
             "cases": 12, "per_class": dict(zip(ORGAN_NAMES, finite_json(per_class.tolist()))),
             "per_case": dict(zip(seen, finite_json(data.tolist())))}, elapsed
 
@@ -95,7 +92,7 @@ class OnlineTopN:
             return
         metrics, full_elapsed = evaluate(a, model, full=True)
         self.full_count += 1
-        append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "full_metrics", "elapsed_seconds": full_elapsed, "full_evaluation_count": self.full_count})
+        append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "candidate_dice_hd95", "elapsed_seconds": full_elapsed, "full_evaluation_count": self.full_count})
         if metrics["mean_dice"] is None or not np.isclose(dice, metrics["mean_dice"], rtol=0, atol=1e-10):
             raise RuntimeError("Dice-only/full evaluation mismatch; inspect determinism")
         filename = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])

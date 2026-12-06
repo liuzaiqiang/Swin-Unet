@@ -135,6 +135,18 @@ def inference(args, model, test_save_path=None):
     mean_hd95 = np.mean(metric_list, axis=0)[1]
     logging.info('Testing performance in specified checkpoint: mean_dice : %f mean_hd95 : %f' % (performance, mean_hd95))
     logging.info('mean_iou=%f mean_assd_grid_units=%f', np.mean(metric_list, axis=0)[2], np.mean(metric_list, axis=0)[3])
+    mean = np.mean(metric_list, axis=0)
+    logging.info("TEST_SUMMARY cases=%d organs=%d Dice=%.4f%% HD95=%.4f IoU=%.4f%% ASSD=%.4f",
+                 len(db_test), args.num_classes-1, mean[0]*100, mean[1], mean[2]*100, mean[3])
+    logging.info("Undefined ASSD entries: %d/%d", sum(not np.isfinite(row[6]) for row in rows), len(rows))
+    clean = lambda values: [float(v) if np.isfinite(v) else None for v in values]
+    persist_json(Path(args.result_dir) / "test_summary.json", {
+        "metric_policy": "author_swin_unet_empty_v1",
+        "metric_names": ["dice", "hd95_grid_units", "iou", "assd_grid_units"],
+        "cases": len(db_test), "overall": clean(mean),
+        "per_organ": {name: clean(metric_list[i]) for i, name in enumerate(ORGAN_NAMES)},
+        "undefined_assd_count": sum(not np.isfinite(row[6]) for row in rows),
+    })
     return "Testing Finished!"
 
 
