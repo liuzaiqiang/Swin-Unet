@@ -58,11 +58,16 @@ def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
     dice = float(metric.binary.dc(pred, gt)) if both else float(pred_present and not gt_present)
     if dice_only:
         return dice
-    hd95 = float(metric.binary.hd95(pred, gt)) if both else 0.0
+    cached_asd = None
+    if both and pred.ndim == 3:
+        from synapse_surface import surface_metrics
+        hd95, cached_asd = surface_metrics(pred, gt)
+    else:
+        hd95 = float(metric.binary.hd95(pred, gt)) if both else 0.0
     if full_metrics:
         # IoU/ASSD 是扩展指标，原作者未定义空掩膜规则。
         iou = float(metric.binary.jc(pred, gt)) if both else (0.0 if pred_present or gt_present else 1.0)
-        asd = float(metric.binary.assd(pred, gt)) if both else float("nan")
+        asd = (cached_asd if cached_asd is not None else float(metric.binary.assd(pred, gt))) if both else float("nan")
         return dice, hd95, iou, asd
     return dice, hd95
 
@@ -102,6 +107,8 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
         logging.info("CASE_METRICS_START %s inference_seconds=%.3f", case, time.perf_counter()-started)
     metric_list = []
     for i in range(1, classes):
+        if full_metrics:
+            logging.info("CASE_METRIC_ORGAN %s label=%d", case, i)
         metric_list.append(calculate_metric_percase(prediction == i, label == i, full_metrics=full_metrics, dice_only=dice_only))
 
     if full_metrics:
@@ -113,22 +120,46 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
         from pathlib import Path
         np.savez_compressed(Path(test_save_path) / (case + '.npz'), image=image, label=label, prediction=prediction)
         if save_png and image.ndim == 3:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
-            import matplotlib.colors as mcolors
-            from segmentation_mask_overlay import overlay_masks
-            from project_paths import ORGAN_NAMES
-            # 沿用指定 EMCAD utils/utils.py 的颜色字典构造、alpha 和文件命名。
-            my_colors = ['red', 'darkorange', 'yellow', 'forestgreen', 'blue', 'purple', 'magenta', 'cyan', 'deeppink', 'chocolate', 'olive', 'deepskyblue', 'darkviolet']
-            cmaps = mcolors.CSS4_COLORS
-            cmap = {k: cmaps[k] for k in sorted(cmaps.keys()) if k in my_colors[:classes - 1]}
+            logging.info("CASE_PNG_START %s slices=%d", case, image.shape[0])
             for index in range(image.shape[0]):
+                if index and index % 25 == 0:
+                    logging.info("CASE_PNG_PROGRESS %s slices=%d/%d", case, index, image.shape[0])
                 for name, slice_labels in (("gt", label[index]), ("pred", prediction[index])):
-                    masks = [slice_labels == i for i in range(1, classes)]
-                    fig = overlay_masks(image[index], masks, labels=list(ORGAN_NAMES), colors=cmap, mask_alpha=0.5)
-                    try:
-                        fig.savefig(Path(test_save_path) / f"{case}_{index}_{name}.png", bbox_inches="tight", dpi=300)
-                    finally:
-                        plt.close(fig)
+                    save_synapse_overlay(image[index], slice_labels, classes,
+                        Path(test_save_path) / f"{case}_{index}_{name}.png")
+            logging.info("CASE_PNG_END %s", case)
     return metric_list
+
+
+def save_synapse_overlay(image, slice_labels, classes, output):
+    """Use the original EMCAD palette and PNG settings in a headless renderer."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.colors as mcolors
+    from segmentation_mask_overlay import overlay_masks
+    from project_paths import ORGAN_NAMES
+    my_colors = ['red', 'darkorange', 'yellow', 'forestgreen', 'blue', 'purple', 'magenta', 'cyan', 'deeppink', 'chocolate', 'olive', 'deepskyblue', 'darkviolet']
+    cmaps = mcolors.CSS4_COLORS
+    cmap = {k: cmaps[k] for k in sorted(cmaps.keys()) if k in my_colors[:classes - 1]}
+    masks = [slice_labels == i for i in range(1, classes)]
+    fig = overlay_masks(image, masks, labels=list(ORGAN_NAMES), colors=cmap, mask_alpha=0.5)
+    try:
+        fig.savefig(output, bbox_inches="tight", dpi=300)
+    finally:
+        plt.close(fig)
+
+
+def check_synapse_png():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    image = np.linspace(0, 1, 64, dtype=np.float32).reshape(8, 8)
+    labels = np.arange(64, dtype=np.uint8).reshape(8, 8) % 9
+    try:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "preflight.png"
+            save_synapse_overlay(image, labels, 9, path)
+            if not path.is_file():
+                raise RuntimeError("Expected PNG was not created")
+    except Exception as exc:
+        raise RuntimeError("Synapse PNG preflight failed: check segmentation-mask-overlay and Matplotlib, or explicitly use SAVE_PNG=0") from exc
