@@ -21,6 +21,8 @@ def matrix_for(p,g,n):
     p,g=np.asarray(p),np.asarray(g)
     if p.shape!=g.shape or p.ndim not in (2,3) or not p.size:
         raise ValueError("unaligned or empty evaluation grid")
+    if any(a.dtype.kind not in "biuf" or (a.dtype.kind=="f" and (not np.isfinite(a).all() or not np.equal(a,np.floor(a)).all())) for a in (p,g)):
+        raise ValueError("noninteger or nonfinite labels")
     if min(p.min(),g.min())<0 or max(p.max(),g.max())>=n:
         raise ValueError("invalid label ID")
     return np.bincount(g.astype(np.int64).ravel()*n+p.astype(np.int64).ravel(),minlength=n*n).reshape(n,n)
@@ -42,7 +44,8 @@ def region_fields(counts):
     return dict(tp=tp,tn=tn,fp=fp,fn=fn,precision=ratio(tp,pr),recall=ratio(tp,gt),
                 dice_unified=ratio(2*tp,gt+pr),iou_unified=ratio(tp,tp+fp+fn),
                 gt_count=gt,pred_count=pr,foreground_ratio=ratio(gt,tp+tn+fp+fn),
-                relative_volume_error=ratio(pr-gt,gt),volume_error_count=pr-gt,
+                relative_volume_error=ratio(pr-gt,gt),absolute_relative_volume_error=ratio(abs(pr-gt),gt),volume_error_count=pr-gt,
+                fp_ratio_to_gt=ratio(fp,gt),fn_ratio_to_gt=ratio(fn,gt),specificity=ratio(tn,tn+fp),fpr=ratio(fp,tn+fp),fnr=ratio(fn,gt),
                 empty_status="both" if not(gt or pr) else "gt" if not gt else "pred" if not pr else "none")
 
 def crop_pair(p,g):
@@ -66,22 +69,23 @@ def surface_stats(a,b,far_fp,hd95=None):
         r[prefix+"_max"]=float(v.max())
     return r
 
-def surface_bundle(p,g):
+def surface_bundle(p,g,spacing=None):
     """Use only where existing surface computation cannot supply distances."""
     p,g=crop_pair(np.asarray(p,bool),np.asarray(g,bool))
     if not p.any() or not g.any():return None
     st=generate_binary_structure(p.ndim,1)
     ps=p^binary_erosion(p,structure=st,border_value=0)
     gs=g^binary_erosion(g,structure=st,border_value=0)
-    dt=distance_transform_edt(~gs);a=dt[ps]
+    dt=distance_transform_edt(~gs,sampling=spacing);a=dt[ps]
     far=int(np.count_nonzero((dt>3)&p&~g));del dt
-    b=distance_transform_edt(~ps)[gs]
+    b=distance_transform_edt(~ps,sampling=spacing)[gs]
     return a,b,surface_stats(a,b,far)
 
 def geometry_fields(p,g):
     p,g=crop_pair(np.asarray(p,bool),np.asarray(g,bool))
     st=generate_binary_structure(p.ndim,1);r={}
-    for name,mask in (("gt",g),("pred",p),("fp",p&~g)):
+    for name in ("gt","pred","fp","fn"):
+        mask=g if name=="gt" else p if name=="pred" else (p&~g) if name=="fp" else (g&~p)
         if mask.any():
             lab,n=label(mask,structure=st)
             sizes=np.bincount(lab[mask])[1:]
@@ -90,7 +94,7 @@ def geometry_fields(p,g):
             del lab,sizes
         else:
             r[name+"_components"]=0;r[name+"_largest_component_ratio"]=None
-        if name!="fp":
+        if name in ("gt","pred"):
             faces=sum(int(np.count_nonzero(np.diff(mask,axis=a)))+
                       int(np.count_nonzero(np.take(mask,0,axis=a)))+
                       int(np.count_nonzero(np.take(mask,-1,axis=a))) for a in range(mask.ndim))
@@ -120,6 +124,7 @@ class Confidence:
         for i,key in enumerate(("tp","fp","fn")):
             r["confidence_"+key+"_mean"]=ratio(self.sums[k,i],self.counts[k,i])
             r["high_confidence_"+key+"_count"]=int(self.high[k,i])
+            r["high_confidence_"+key+"_fraction"]=ratio(self.high[k,i],self.counts[k,i])
         return r
 
 def write_csv(path,rows):
@@ -150,15 +155,16 @@ def _png(path,fp,fn,tp):
     Path(path).write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",rgb.shape[1],rgb.shape[0],8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
 
 class Report:
-    def __init__(self,out,dataset,names):
+    def __init__(self,out,dataset,names,spacing=None):
         self.path=Path(out)/"research_diagnostics"
         self.path.mkdir(parents=True,exist_ok=False);(self.path/"error_maps").mkdir()
         self.dataset=str(dataset);self.names=list(names);self.n=len(self.names)
+        self.spacing='unit_grid' if spacing is None or all(float(x)==1. for x in spacing) else 'x'.join(str(float(x)) for x in spacing)
         self.rows=[];self.matrix=np.zeros((self.n,self.n),np.int64);self.case_matrices=[]
         self.baseline=os.environ.get("RESEARCH_BASELINE_CSV","").strip()
         if self.baseline and not Path(self.baseline).is_file():raise FileNotFoundError(self.baseline)
         write_json(self.path/"policy.json",dict(dataset=self.dataset,labels=self.names,
-            matrix="GT rows, prediction columns",distance_unit="voxel_grid",
+            matrix="GT rows, prediction columns",distance_unit="voxel_grid" if self.spacing=="unit_grid" else "configured_weighted_grid",spacing=self.spacing,
             nsd="equal boundary voxel counts, tolerance 2 grid units; not surfel-area weighted",
             far_fp="outside GT, distance to GT surface >3 grid units; undefined when GT absent",
             connectivity="4-neighbor 2D, 6-neighbor 3D",compactness="grid-face perimeter/surface proxy",
@@ -171,12 +177,17 @@ class Report:
         p,g=np.asarray(pred),np.asarray(gt)
         m,slices=matrices if matrices is not None else case_matrices(p,g,self.n)
         self.matrix+=m;self.case_matrices.append(dict(case=str(case),matrix=m.tolist()))
-        gh=hashlib.sha256(np.asarray(g,dtype=np.uint8,order="C").tobytes()).hexdigest()
+        digest=hashlib.sha256()
+        for plane in (g if g.ndim==3 else (g,)):
+            digest.update(np.ascontiguousarray(plane,dtype=np.uint8))
+        gh=digest.hexdigest()
+        row_start=len(self.rows)
         sr=[]
         for k in range(1,self.n):
             base=original_rows[k-1]
             row=dict(dataset=self.dataset,case=str(case),class_id=k,organ=self.names[k],
-                     shape="x".join(map(str,g.shape)),gt_sha256=gh,
+                     shape="x".join(map(str,g.shape)),gt_sha256=gh,spacing=self.spacing,
+                     count_unit="voxel" if g.ndim==3 else "pixel",
                      dice_author=finite(base.get("dice")),hd95_author=finite(base.get("hd95")))
             row.update(region_fields(counts_from_matrix(m,k)))
             row.update(geometry_fields(p==k,g==k));row.update(base.get("surface_diagnostics") or {})
@@ -204,6 +215,8 @@ class Report:
                 w=csv.DictWriter(f,fieldnames=list(sr[0]))
                 if f.tell()==0:w.writeheader()
                 w.writerows(sr)
+        with (self.path/"case_records.jsonl").open("a",encoding="utf-8") as f:
+            f.write(json.dumps(dict(case=str(case),matrix=m.tolist(),rows=self.rows[row_start:]),ensure_ascii=False,allow_nan=False)+"\n")
     def finish(self):
         write_csv(self.path/"per_case_organ.csv",self.rows)
         write_json(self.path/"per_case_confusion.json",self.case_matrices)
@@ -222,32 +235,18 @@ class Report:
         for key,rev in (("dice_unified",False),("hd95_grid",True),("fp",True),("fn",True),("far_fp_count",True),("high_confidence_fp_count",True),("high_confidence_fn_count",True)):
             ranked=sorted((x for x in self.rows if finite(x.get(key)) is not None),key=lambda x:float(x[key]),reverse=rev)
             write_csv(self.path/("rank_"+key+".csv"),ranked)
-        paired=[]
-        if self.baseline:
-            with open(self.baseline,newline="",encoding="utf-8") as f:
-                baseline={}
-                for r in csv.DictReader(f):
-                    key=(r["dataset"],r["case"],r["class_id"])
-                    if key in baseline:raise ValueError("duplicate baseline case/class")
-                    baseline[key]=r
-            for row in self.rows:
-                old=baseline.get((row["dataset"],row["case"],str(row["class_id"])))
-                if old is None or any(old.get(k)!=row[k] for k in ("gt_sha256","shape","organ")):continue
-                item={k:row[k] for k in ("dataset","case","class_id","organ","gt_sha256")}
-                for k in ("dice_unified","hd95_grid","fp","fn"):
-                    a,b=finite(old.get(k)),finite(row.get(k))
-                    item["baseline_"+k]=a;item["current_"+k]=b;item["delta_"+k]=b-a if a is not None and b is not None else None
-                paired.append(item)
-            write_csv(self.path/"paired_comparison.csv",paired)
-            write_csv(self.path/"rank_regression_dice.csv",sorted([r for r in paired if r["delta_dice_unified"] is not None],key=lambda r:r["delta_dice_unified"]))
+        paired=pair_reports(self.rows,self.baseline,self.path) if self.baseline else []
         write_json(self.path/"summary.json",dict(dataset=self.dataset,records=len(self.rows),case_count=len(self.case_matrices),
                    confidence_records=sum(x["confidence_available"] for x in self.rows),surface_records=sum(x["surface_available"] for x in self.rows),
                    pair_status="matched" if paired else "no_matches" if self.baseline else "baseline_not_provided",paired_count=len(paired),groups=groups))
-        lines=["========== RESEARCH DIAGNOSTICS (grid units, ratios 0..1) =========="]
+        lines=["========== RESEARCH DIAGNOSTICS (grid spacing={}, ratios 0..1) ==========".format(self.spacing)]
         for row in self.rows:
             lines.append("DIAG_CASE_ORGAN "+" ".join("{}={}".format(k,v) for k,v in row.items() if k not in ("gt_sha256","dataset","shape")))
         for row in groups:
             if row["size_group"]=="all":lines.append("DIAG_ORGAN "+" ".join("{}={}".format(k,v) for k,v in row.items()))
+        lines.append("DIAG_CONFUSION GT rows, prediction columns: "+",".join(self.names))
+        for name,row in zip(self.names,self.matrix):
+            lines.append("DIAG_CONFUSION "+name+" "+",".join(str(int(v)) for v in row))
         lines.append("DIAG_OUTPUT {} paired_count={}".format(self.path,len(paired)))
         (self.path/"diagnostics.log").write_text("\n".join(lines)+"\n",encoding="utf-8")
         logger=logging.getLogger(__name__)
@@ -263,10 +262,65 @@ def append_epoch(out,epoch,names,values,scope="validation"):
         w.writerow(row)
     logging.info("EPOCH_ORGAN_DICE %s",row)
 
-def pooled_author_metrics(p,g,counts):
+def pooled_author_metrics(p,g,counts,spacing=None):
     """Equivalent MedPy 0.5.2 nonempty DC/JC/HD95/pooled ASSD; keep legacy empties."""
     tp,tn,fp,fn=counts
     if tp+fp and tp+fn:
-        a,b,extra=surface_bundle(p,g)
+        a,b,extra=surface_bundle(p,g,spacing=spacing)
         return (2.*tp/(2*tp+fp+fn),extra["hd95_grid"],tp/(tp+fp+fn),float(np.concatenate([a,b]).mean())),extra
     return ((1,0,1,0) if tp+fp and not tp+fn else (0,0,0,0)),{}
+
+def read_report(path):
+    with Path(path).open(newline="",encoding="utf-8") as f:
+        reader=csv.DictReader(f)
+        required={"dataset","case","class_id","organ","shape","gt_sha256","dice_unified"}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError("Not a research per_case_organ.csv: "+str(path))
+        rows=list(reader)
+    keys=[(r["dataset"],r["case"],str(r["class_id"])) for r in rows]
+    if len(keys)!=len(set(keys)):
+        raise ValueError("Duplicate dataset/case/class in "+str(path))
+    return rows
+
+def pair_reports(current,baseline_path,out):
+    baseline={(r["dataset"],r["case"],str(r["class_id"])):r for r in read_report(baseline_path)}
+    paired=[]
+    unmatched=0
+    for row in current:
+        old=baseline.get((row["dataset"],row["case"],str(row["class_id"])))
+        if old is None or any(old.get(k)!=row[k] for k in ("gt_sha256","shape","organ")):
+            unmatched+=1
+            continue
+        item={k:row[k] for k in ("dataset","case","class_id","organ","gt_sha256")}
+        spacing_match=old.get("spacing","unit_grid")==row.get("spacing","unit_grid")
+        item["spacing_match"]=spacing_match
+        for k in ("dice_unified","hd95_grid","fp","fn","precision","recall"):
+            a,b=finite(old.get(k)),finite(row.get(k))
+            item["baseline_"+k]=a;item["current_"+k]=b
+            item["delta_"+k]=b-a if (k!="hd95_grid" or spacing_match) and a is not None and b is not None else None
+        paired.append(item)
+    out=Path(out)
+    write_csv(out/"paired_comparison.csv",paired)
+    for key,reverse in (("dice_unified",False),("hd95_grid",True),("fp",True),("fn",True)):
+        ranked=sorted([r for r in paired if r["delta_"+key] is not None],key=lambda r:r["delta_"+key],reverse=reverse)
+        filename="rank_regression_dice.csv" if key=="dice_unified" else "rank_regression_"+key+".csv"
+        write_csv(out/filename,ranked)
+    summary=dict(paired_count=len(paired),unmatched_current_count=unmatched,baseline_count=len(baseline),
+                 spacing_mismatch_count=sum(not r["spacing_match"] for r in paired))
+    for k in ("dice_unified","hd95_grid","fp","fn","precision","recall"):
+        summary["delta_"+k]=distribution([r["delta_"+k] for r in paired])
+    write_json(out/"comparison_summary.json",summary)
+    return paired
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser(description="Compare saved case-organ reports without model inference")
+    parser.add_argument("--baseline",required=True)
+    parser.add_argument("--current",required=True)
+    parser.add_argument("--out",required=True)
+    args=parser.parse_args()
+    current=read_report(args.current)
+    out=Path(args.out)
+    out.mkdir(parents=True,exist_ok=False)
+    paired=pair_reports(current,args.baseline,out)
+    print("PAIRED",len(paired),"of",len(current),"output",out)
