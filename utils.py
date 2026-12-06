@@ -1,3 +1,5 @@
+import logging
+import time
 import numpy as np
 import torch
 from medpy import metric
@@ -45,18 +47,21 @@ class DiceLoss(nn.Module):
         return loss / self.n_classes
 
 
-# 学习注释：二值器官评价：先将每个类别的预测和真值转成布尔掩膜，再用 MedPy 计算重叠及表面距离。空集合表面距离无定义，必须报告 NaN，不应将漏分伪装为零距离。
+# 学习注释：Dice/HD95 保留原作者空掩膜约定；扩展 ASSD 在空表面时保持 NaN。
 def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
     pred[pred > 0] = 1
     gt[gt > 0] = 1
-    both = bool(pred.any() and gt.any())
-    empty = not pred.any() and not gt.any()
-    dice = float(metric.binary.dc(pred, gt)) if both else float(empty)
+    # 原作者 utils.py：假阳性（预测非空、GT空）Dice=1/HD95=0；
+    # 预测为空（包括双方空）Dice=0/HD95=0。此约定不代表通用临床评价标准。
+    pred_present, gt_present = bool(pred.any()), bool(gt.any())
+    both = pred_present and gt_present
+    dice = float(metric.binary.dc(pred, gt)) if both else float(pred_present and not gt_present)
     if dice_only:
         return dice
-    hd95 = float(metric.binary.hd95(pred, gt)) if both else float("nan")
+    hd95 = float(metric.binary.hd95(pred, gt)) if both else 0.0
     if full_metrics:
-        iou = float(metric.binary.jc(pred, gt)) if both else float(empty)
+        # IoU/ASSD 是扩展指标，原作者未定义空掩膜规则。
+        iou = float(metric.binary.jc(pred, gt)) if both else (0.0 if pred_present or gt_present else 1.0)
         asd = float(metric.binary.assd(pred, gt)) if both else float("nan")
         return dice, hd95, iou, asd
     return dice, hd95
@@ -64,6 +69,7 @@ def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
 
 # 学习注释：将完整三维病例拆为二维切片进行模型推理，再将预测恢复到原始空间尺寸并拼回三维数组。最终指标以病例三维掩膜为单位，而非先对每张切片求 Dice 再平均。
 def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_save_path=None, case=None, z_spacing=1, save_png=False, full_metrics=False, dice_only=False):
+    started = time.perf_counter()
     image, label = image.squeeze(0).cpu().detach().numpy(), label.squeeze(0).cpu().detach().numpy()
     if len(image.shape) == 3:
         prediction = np.zeros_like(label)
@@ -83,6 +89,8 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
                 else:
                     pred = out
                 prediction[ind] = pred
+            if full_metrics and ((ind + 1) % 50 == 0 or ind + 1 == image.shape[0]):
+                logging.info("CASE_INFERENCE %s slices=%d/%d", case, ind+1, image.shape[0])
     else:
         input = torch.from_numpy(image).unsqueeze(
             0).unsqueeze(0).float().cuda()
@@ -90,11 +98,17 @@ def test_single_volume(image, label, net, classes, patch_size=[256, 256], test_s
         with torch.no_grad():
             out = torch.argmax(torch.softmax(net(input), dim=1), dim=1).squeeze(0)
             prediction = out.cpu().detach().numpy()
+    if full_metrics:
+        logging.info("CASE_METRICS_START %s inference_seconds=%.3f", case, time.perf_counter()-started)
     metric_list = []
     for i in range(1, classes):
         metric_list.append(calculate_metric_percase(prediction == i, label == i, full_metrics=full_metrics, dice_only=dice_only))
 
+    if full_metrics:
+        logging.info("CASE_METRICS_END %s total_seconds=%.3f", case, time.perf_counter()-started)
     if test_save_path is not None:
+        if full_metrics:
+            logging.info("CASE_SAVE_START %s", case)
         # 仅有数组而无物理坐标元数据，保存无损 NPZ，不伪造 NIfTI 空间信息。
         from pathlib import Path
         np.savez_compressed(Path(test_save_path) / (case + '.npz'), image=image, label=label, prediction=prediction)

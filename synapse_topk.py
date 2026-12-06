@@ -36,8 +36,8 @@ def candidate_checkpoint_name(epoch, dice, hd95):
     # Undefined surface distances remain explicit; never invent zero HD95.
     if hd95 is not None and (not math.isfinite(hd95) or hd95 < 0):
         raise ValueError("Invalid HD95")
-    distance = "nan" if hd95 is None else f"{hd95:.4f}"
-    return f"epoch_{epoch:03d}_dice_{dice * 100:.4f}_hd95_{distance}.pth"
+    distance = "nan" if hd95 is None else f"{hd95:.2f}"
+    return f"epoch_{epoch:03d}_dice_{dice * 100:.2f}_hd95_{distance}.pth"
 
 
 def append_csv(path, row):
@@ -54,6 +54,23 @@ def write_manifest(path, board, size, threshold):
     with temp.open("w", encoding="utf-8") as stream:
         json.dump({"selection_split": "test_vol", "purpose": "observational_only",
                    "topk_size": size, "dice_threshold_percent": threshold,
-                   "ranking_metric": "rank_dice", "entries": board},
+                   "ranking_metric": "rank_dice", "metric_policy": "author_swin_unet_empty_v1", "entries": board},
                   stream, ensure_ascii=False, indent=2, allow_nan=False)
     os.replace(temp, path)
+
+
+SYNAPSE_ORGANS = (("Aorta","aorta"),("GB","gallbladder"),("KL","left kidney"),("KR","right kidney"),("Liver","liver"),("PC","pancreas"),("SP","spleen"),("SM","stomach"))
+
+def evaluated_checkpoint_name(epoch, metrics, prefix="epoch"):
+    if metrics["cases"] != 12 or len(metrics["per_class"]) != 8:
+        raise ValueError("Expected all 12 cases and eight organs")
+    base = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])[:-4]
+    if prefix != "epoch":
+        base = prefix + "_" + base
+    fields = []
+    for short, organ in SYNAPSE_ORGANS:
+        value = metrics["per_class"][organ][0]
+        if value is None or not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError("Invalid organ Dice: " + organ)
+        fields.append(f"{short}{value*100:.2f}")
+    return base + "_" + "_".join(fields) + ".pth"

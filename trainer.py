@@ -1,4 +1,5 @@
 import logging
+import io
 import os
 import random
 import sys
@@ -15,9 +16,10 @@ from torchvision import transforms
 from tqdm import tqdm
 
 from utils import DiceLoss
-from synapse_online_eval import OnlineTopN
+from synapse_online_eval import OnlineTopN, evaluate
+from synapse_topk import evaluated_checkpoint_name
 from run_metadata import persist_json
-from file_load_audit import file_load, log_batch_files
+from file_load_audit import log_batch_files
 from pathlib import Path
 import time
 
@@ -72,16 +74,15 @@ def trainer_synapse(args, model, snapshot_path):
         "online_eval_enabled": bool(args.synapse_online_eval_enabled and not args.smoke_test),
         "online_eval_split": "test_vol",
     })
-    iterator = tqdm(range(max_epoch), ncols=70)
+    iterator = range(max_epoch)
     observer = OnlineTopN(args, snapshot_path) if args.synapse_online_eval_enabled and not args.smoke_test else None
-    logging.info('Protocol: author18-12; fixed final checkpoint; online test observation=%s', observer is not None)
+    logging.info("Protocol: author18-12; SAVE_LAST=%d; online test observation=%s", args.save_last, observer is not None)
     for epoch_num in iterator:
         epoch_started = time.perf_counter()
         model.train()
         batch_dice_loss = 0
         batch_ce_loss = 0
-        for i_batch, sampled_batch in tqdm(enumerate(islice(train_loader, train_batches)), desc=f"Train: {epoch_num}", total=train_batches,
-                                           leave=False):
+        for i_batch, sampled_batch in enumerate(islice(train_loader, train_batches)):
             log_batch_files(sampled_batch, "train")
             image_batch, label_batch = sampled_batch['image'], sampled_batch['label']
             image_batch, label_batch = image_batch.cuda(), label_batch.cuda()
@@ -109,22 +110,8 @@ def trainer_synapse(args, model, snapshot_path):
                 param_group['lr'] = lr_
 
             iter_num = iter_num + 1
-            writer.add_scalar('info/lr', lr_, iter_num)
-            writer.add_scalar('info/total_loss', loss, iter_num)
-            writer.add_scalar('info/loss_ce', loss_ce, iter_num)
-
-            # logging.info('Train: iteration : %d/%d, lr : %f, loss : %f, loss_ce: %f, loss_dice: %f' % (
-            #     iter_num, epoch_num, lr_, loss.item(), loss_ce.item(), loss_dice.item()))
             batch_dice_loss += loss_dice.item()
             batch_ce_loss += loss_ce.item()
-            if iter_num % 20 == 0:
-                image = image_batch[0, 0:1, :, :]
-                image = (image - image.min()) / (image.max() - image.min()).clamp_min(1e-8)
-                writer.add_image('train/Image', image, iter_num)
-                outputs = torch.argmax(torch.softmax(outputs, dim=1), dim=1, keepdim=True)
-                writer.add_image('train/Prediction', outputs[0, ...] * 50, iter_num)
-                labs = label_batch[0, ...].unsqueeze(0) * 50
-                writer.add_image('train/GroundTruth', labs, iter_num)
         batch_ce_loss /= train_batches
         batch_dice_loss /= train_batches
         batch_loss = 0.4 * batch_ce_loss + 0.6 * batch_dice_loss
@@ -133,27 +120,68 @@ def trainer_synapse(args, model, snapshot_path):
         logging.info("EPOCH_RUNTIME epoch=%d iterations=%d lr_last=%.10g train_seconds=%.3f",
                      epoch_num + 1, iter_num, optimizer.param_groups[0]["lr"],
                      time.perf_counter() - epoch_started)
-        # 原始2021训练器：训练超过半程后每50轮保存一次，最后一轮必保存。
-        # 预先指定最后一轮为正式评价权重；不查看12例测试指标后挑选模型。
-        if (epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0) or epoch_num == max_epoch - 1:
-            snapshot = os.path.join(snapshot_path, "epoch_{}.pth".format(epoch_num))
-            torch.save(model.state_dict(), snapshot)
+        # 保留原作者非最终轮的固定间隔权重；最后一轮只能由 SAVE_LAST 控制。
+        full_metrics = observer.observe(epoch_num + 1, model) if observer is not None else None
+        if epoch_num < max_epoch - 1 and epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0:
+            if args.smoke_test:
+                filename = "epoch_{}.pth".format(epoch_num)
+            else:
+                if full_metrics is None:
+                    full_metrics, _ = evaluate(args, model, full=True)
+                filename = evaluated_checkpoint_name(epoch_num + 1, full_metrics, prefix="fixed")
+                persist_json(Path(snapshot_path) / (filename + ".metrics.json"), full_metrics)
+            snapshot = os.path.join(snapshot_path, filename)
+            OnlineTopN._save(model, Path(snapshot))
             logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
-        if observer is not None:
-            observer.observe(epoch_num + 1, model)
+        from synapse_topk import append_csv
+        device = next(model.parameters()).device
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+            allocated = torch.cuda.memory_allocated(device) / 2**20
+            reserved = torch.cuda.memory_reserved(device) / 2**20
+        else:
+            allocated = reserved = 0.0
+        elapsed = time.perf_counter() - epoch_started
+        logging.info("EPOCH_END epoch=%d total_seconds=%.3f gpu_allocated_MiB=%.1f gpu_reserved_MiB=%.1f",
+                     epoch_num + 1, elapsed, allocated, reserved)
+        append_csv(Path(snapshot_path) / "epoch_metrics.csv", {
+            "epoch": epoch_num + 1, "loss": batch_loss, "loss_ce": batch_ce_loss,
+            "loss_dice": batch_dice_loss, "lr": optimizer.param_groups[0]["lr"],
+            "total_seconds": elapsed, "gpu_allocated_MiB": allocated, "gpu_reserved_MiB": reserved})
+        writer.add_scalar("epoch/loss", batch_loss, epoch_num + 1)
+        writer.add_scalar("epoch/loss_ce", batch_ce_loss, epoch_num + 1)
+        writer.add_scalar("epoch/loss_dice", batch_dice_loss, epoch_num + 1)
+        writer.add_scalar("epoch/lr", optimizer.param_groups[0]["lr"], epoch_num + 1)
+        writer.flush()
 
     if args.smoke_test:
         model.eval()
         with torch.no_grad():
             reference = model(image_batch[:1]).detach().cpu()
-            snapshot = os.path.join(snapshot_path, 'epoch_0.pth')
-            with file_load("smoke_checkpoint_deserialize", snapshot):
-                smoke_state = torch.load(snapshot, map_location='cpu')
-            with file_load("smoke_checkpoint_apply_strict", snapshot):
-                model.load_state_dict(smoke_state, strict=True)
+            # 冒烟检查使用内存缓冲区，不绕过 SAVE_LAST 写出最终轮权重。
+            with io.BytesIO() as buffer:
+                torch.save(model.state_dict(), buffer)
+                buffer.seek(0)
+                smoke_state = torch.load(buffer, map_location='cpu')
+            model.load_state_dict(smoke_state, strict=True)
             del smoke_state
             restored = model(image_batch[:1]).detach().cpu()
             torch.testing.assert_close(reference, restored, rtol=1e-5, atol=1e-6)
         logging.info("SMOKE TEST: finite gradient, parameter update and strict checkpoint reload checks completed")
     writer.close()
+    # 不放在 epoch 循环或 finally 中：异常退出不保存，不逐轮覆盖。
+    if args.save_last:
+        if args.smoke_test:
+            last_name = "last.pth"
+        else:
+            if full_metrics is None:
+                full_metrics, _ = evaluate(args, model, full=True)
+            last_name = evaluated_checkpoint_name(max_epoch, full_metrics, prefix="last")
+        snapshot = os.path.join(snapshot_path, last_name)
+        OnlineTopN._save(model, Path(snapshot))
+        if not args.smoke_test:
+            persist_json(Path(snapshot_path) / "last.json", {"checkpoint": last_name, "epoch": max_epoch, "metrics": full_metrics})
+        logging.info("LAST_CHECKPOINT_SAVED epoch=%d path=%s", max_epoch, snapshot)
+    else:
+        logging.info("LAST_CHECKPOINT_SKIPPED SAVE_LAST=0 epoch=%d", max_epoch)
     return "Training Finished!"
