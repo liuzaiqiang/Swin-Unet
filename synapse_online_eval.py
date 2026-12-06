@@ -56,7 +56,7 @@ def evaluate(args, model, full):
     per_class = data.mean(axis=0)
     mean = finite_json(per_class.mean(axis=0).tolist())
     return {"mean_dice": mean[0], "mean_hd95": mean[1], "mean_iou": mean[2],
-            "mean_assd": mean[3], "undefined_hd95_count": int(np.isnan(data[:,:,1]).sum()),
+            "mean_assd": mean[3], "metric_policy": "author_swin_unet_empty_v1", "undefined_hd95_count": int(np.isnan(data[:,:,1]).sum()),
             "cases": 12, "per_class": dict(zip(ORGAN_NAMES, finite_json(per_class.tolist()))),
             "per_case": dict(zip(seen, finite_json(data.tolist())))}, elapsed
 
@@ -83,7 +83,7 @@ class OnlineTopN:
         dice, elapsed = evaluate(a, model, full=False)
         append_csv(self.root / "validation_metrics.csv", {"epoch": epoch, "mean_dice": dice,
                    "selection_split": "test_vol", "elapsed_seconds": elapsed})
-        logging.info("TOPN_DICE epoch=%d dice=%.6f", epoch, dice)
+        logging.info("TOPN_DICE epoch=%d dice=%.4f%%", epoch, dice * 100)
         append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "dice_only", "elapsed_seconds": elapsed, "full_evaluation_count": self.full_count})
         if not a.synapse_topk_enabled:
             # Match reference's disabled TopN mode, independent of optional final checkpoint.

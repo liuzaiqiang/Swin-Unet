@@ -73,7 +73,7 @@ def trainer_synapse(args, model, snapshot_path):
         "online_eval_enabled": bool(args.synapse_online_eval_enabled and not args.smoke_test),
         "online_eval_split": "test_vol",
     })
-    iterator = tqdm(range(max_epoch), ncols=70)
+    iterator = range(max_epoch)
     observer = OnlineTopN(args, snapshot_path) if args.synapse_online_eval_enabled and not args.smoke_test else None
     logging.info("Protocol: author18-12; SAVE_LAST=%d; online test observation=%s", args.save_last, observer is not None)
     for epoch_num in iterator:
@@ -81,8 +81,7 @@ def trainer_synapse(args, model, snapshot_path):
         model.train()
         batch_dice_loss = 0
         batch_ce_loss = 0
-        for i_batch, sampled_batch in tqdm(enumerate(islice(train_loader, train_batches)), desc=f"Train: {epoch_num}", total=train_batches,
-                                           leave=False):
+        for i_batch, sampled_batch in enumerate(islice(train_loader, train_batches)):
             log_batch_files(sampled_batch, "train")
             image_batch, label_batch = sampled_batch['image'], sampled_batch['label']
             image_batch, label_batch = image_batch.cuda(), label_batch.cuda()
@@ -110,22 +109,8 @@ def trainer_synapse(args, model, snapshot_path):
                 param_group['lr'] = lr_
 
             iter_num = iter_num + 1
-            writer.add_scalar('info/lr', lr_, iter_num)
-            writer.add_scalar('info/total_loss', loss, iter_num)
-            writer.add_scalar('info/loss_ce', loss_ce, iter_num)
-
-            # logging.info('Train: iteration : %d/%d, lr : %f, loss : %f, loss_ce: %f, loss_dice: %f' % (
-            #     iter_num, epoch_num, lr_, loss.item(), loss_ce.item(), loss_dice.item()))
             batch_dice_loss += loss_dice.item()
             batch_ce_loss += loss_ce.item()
-            if iter_num % 20 == 0:
-                image = image_batch[0, 0:1, :, :]
-                image = (image - image.min()) / (image.max() - image.min()).clamp_min(1e-8)
-                writer.add_image('train/Image', image, iter_num)
-                outputs = torch.argmax(torch.softmax(outputs, dim=1), dim=1, keepdim=True)
-                writer.add_image('train/Prediction', outputs[0, ...] * 50, iter_num)
-                labs = label_batch[0, ...].unsqueeze(0) * 50
-                writer.add_image('train/GroundTruth', labs, iter_num)
         batch_ce_loss /= train_batches
         batch_dice_loss /= train_batches
         batch_loss = 0.4 * batch_ce_loss + 0.6 * batch_dice_loss
@@ -141,6 +126,26 @@ def trainer_synapse(args, model, snapshot_path):
             logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
         if observer is not None:
             observer.observe(epoch_num + 1, model)
+        from synapse_topk import append_csv
+        device = next(model.parameters()).device
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+            allocated = torch.cuda.memory_allocated(device) / 2**20
+            reserved = torch.cuda.memory_reserved(device) / 2**20
+        else:
+            allocated = reserved = 0.0
+        elapsed = time.perf_counter() - epoch_started
+        logging.info("EPOCH_END epoch=%d total_seconds=%.3f gpu_allocated_MiB=%.1f gpu_reserved_MiB=%.1f",
+                     epoch_num + 1, elapsed, allocated, reserved)
+        append_csv(Path(snapshot_path) / "epoch_metrics.csv", {
+            "epoch": epoch_num + 1, "loss": batch_loss, "loss_ce": batch_ce_loss,
+            "loss_dice": batch_dice_loss, "lr": optimizer.param_groups[0]["lr"],
+            "total_seconds": elapsed, "gpu_allocated_MiB": allocated, "gpu_reserved_MiB": reserved})
+        writer.add_scalar("epoch/loss", batch_loss, epoch_num + 1)
+        writer.add_scalar("epoch/loss_ce", batch_ce_loss, epoch_num + 1)
+        writer.add_scalar("epoch/loss_dice", batch_dice_loss, epoch_num + 1)
+        writer.add_scalar("epoch/lr", optimizer.param_groups[0]["lr"], epoch_num + 1)
+        writer.flush()
 
     if args.smoke_test:
         model.eval()

@@ -36,8 +36,8 @@ def candidate_checkpoint_name(epoch, dice, hd95):
     # Undefined surface distances remain explicit; never invent zero HD95.
     if hd95 is not None and (not math.isfinite(hd95) or hd95 < 0):
         raise ValueError("Invalid HD95")
-    distance = "nan" if hd95 is None else f"{hd95:.4f}"
-    return f"epoch_{epoch:03d}_dice_{dice * 100:.4f}_hd95_{distance}.pth"
+    distance = "nan" if hd95 is None else f"{hd95:.2f}"
+    return f"epoch_{epoch:03d}_dice_{dice * 100:.2f}_hd95_{distance}.pth"
 
 
 def append_csv(path, row):

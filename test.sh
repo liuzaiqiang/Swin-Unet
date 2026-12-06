@@ -14,7 +14,18 @@ activate_project_env
 # 参数详解（PYTHON_BIN）：实际执行训练、测试和轻量级路径预留的 Python 解释器，默认取当前 PATH 中的 python，所以启动任务之前应先 conda activate swin_unet。若服务器维护多个 Conda 环境，也可将此变量设为某个环境的 Python 绝对路径。不要将它指向 base 环境中的 Python，否则 torch、timm、numpy 等依赖可能加载错误。命令引用必须保持双引号，防止路径中空格产生参数截断。解释器能运行不等于 CUDA 可用；安装阶段仍需核对 torch 版本、CUDA runtime 及 GPU 的实际前后向。nohup 会继承启动时的环境变量和 PATH，退出 SSH 后不会重新激活其他 Conda 环境。
 PYTHON_BIN="${PYTHON_BIN:-$CONDA_ENV_PREFIX/bin/python}"
 # 参数详解（RUN_DIR）：一次训练实验的唯一运行目录。训练启动器在 Python 正式启动前预留这个目录，按照实际生效超参数建立层级；测试启动器要求用户指定已经训练完成的准确目录，并从其中读取 config.json 和最终轮次权重。不要仅提供 model_pth 根目录或自动寻找最新文件，因为那可能对应不同 seed、训练配置或冒烟实验。训练和测试的 PID、退出状态都与具体运行目录关联。每次测试还会在其下创建独立结果目录以防覆盖。启动器打印 RUN_OUTPUT 后，可用该绝对路径追溯权重、日志和样本清单。
-RUN_DIR="${RUN_DIR:?Set RUN_DIR to exact training run directory}"
+# 只传 CHECKPOINT 即可自动读取同目录 config.json；兼容旧 RUN_DIR 方式。
+CHECKPOINT="${CHECKPOINT:-}"
+if [[ -n "$CHECKPOINT" ]]; then
+    [[ -f "$CHECKPOINT" ]] || { report_preflight_failure checkpoint_deserialize "$CHECKPOINT" "Missing checkpoint; set CHECKPOINT=/absolute/path/file.pth"; exit 2; }
+    CHECKPOINT="$(realpath -- "$CHECKPOINT")"
+    if [[ -n "${RUN_DIR:-}" && "$(realpath -m -- "$RUN_DIR")" != "$(dirname -- "$CHECKPOINT")" ]]; then
+        echo '[ERROR] RUN_DIR must be the checkpoint parent containing config.json' >&2; exit 2
+    fi
+    RUN_DIR="$(dirname -- "$CHECKPOINT")"
+else
+    : "${RUN_DIR:?Set CHECKPOINT=/absolute/path/file.pth or RUN_DIR=/training/run}"
+fi
 # 参数详解（DATA_DIR）：实际数据目录，不是整个 data 根目录。训练脚本默认指向 Synapse/train_npz，其中每个 NPZ 是二维训练切片；测试脚本默认指向 Synapse/test_vol_h5，其中每个 H5 是一个完整病例的三维数组。两个目录不可互换，不能再次拼接 train_npz 或 test_vol_h5。默认从项目根目录向上四级后进入 data，和 EMCAD 共享同一份已预处理数据，无需复制。只有在服务器布局不同时才显式覆盖该值。读取过程必须保持原始图像与标签一一对应，不能修改公共文件。路径正确不代表病例划分正确，Python 还会核验官方病例名单、数组尺寸和标签范围。
 DATA_DIR="${DATA_DIR:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}"
 # 参数详解（LIST_DIR）：训练与测试使用的样本清单目录，包含 train.txt 和 test_vol.txt。它不是图像目录，也不是模型权重路径；清单中的病例或切片名称会被数据加载器与 DATA_DIR 拼接为具体文件名。当前恢复原作者的18例训练、12例测试协议，因此不再要求 val.txt，也不随机创建新的验证划分。程序将核对病例身份和清单哈希，避免训练与测试患者重叠或运行期间名单改变。不同模型做论文对比时应共享同一份清单，不要仅因为目录名称相同就假设划分相同。覆盖此参数后，必须确保两个列表仍属于官方18/12病例集合。
@@ -45,4 +56,4 @@ RESOLVED_CHECKPOINT="$("$PYTHON_BIN" "$PROJECT_DIR/checkpoint_policy.py" "$RUN_D
 mkdir -p -- "$RUN_DIR/test"
 RESULT_DIR="$(mktemp -d "$RUN_DIR/test/$(date +%Y%m%d%H%M%S)_XXXXXX")"
 LOG_FILE="$RESULT_DIR/test.log"
-launch_background "$LOG_FILE" "$RESULT_DIR" "$PYTHON_BIN" -u test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --result_dir "$RESULT_DIR" --num_classes 9 --img_size 224 --save_prediction "${opts[@]}"
+launch_background "$LOG_FILE" "$RESULT_DIR" "$PYTHON_BIN" -u test.py --dataset Synapse --cfg "$CFG" --root_path "$DATA_DIR" --list_dir "$LIST_DIR" --output_dir "$RUN_DIR" --result_dir "$RESULT_DIR" --save_prediction "${opts[@]}"

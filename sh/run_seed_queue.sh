@@ -12,7 +12,7 @@ CONTINUE_ON_ERROR="${CONTINUE_ON_ERROR:-0}"
 TEST_AFTER_TRAIN="${TEST_AFTER_TRAIN:-0}"
 # 可选实验目的，仅用于记录，不参与模型配置、随机种子或评价规则。
 RUN_PURPOSE="${RUN_PURPOSE:-未填写}"
-SAVE_LAST="${SAVE_LAST:-0}"
+SAVE_LAST="${SAVE_LAST:-1}"
 export CONTINUE_ON_ERROR TEST_AFTER_TRAIN RUN_PURPOSE SAVE_LAST
 [[ "$SAVE_LAST" =~ ^[01]$ ]] || { echo '[ERROR] SAVE_LAST must be 0 or 1' >&2; exit 2; }
 [[ ! ( "$TEST_AFTER_TRAIN" == 1 && "$SAVE_LAST" == 0 ) ]] || { echo '[ERROR] TEST_AFTER_TRAIN=1 requires SAVE_LAST=1' >&2; exit 2; }
@@ -46,16 +46,8 @@ if (( ! worker )); then
     exit
 fi
 cd "$PROJECT_DIR"
-# 同一项目、同一 GPU 选择标识的队列互斥。锁文件不删除，进程退出自动释放；
-# 只锁队列，不修改单次启动器。锁继承给子进程，队列意外退出时仍可阻止重复队列。
+# 不限制不同队列使用同一 GPU；队列内部仍严格串行。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
-gpu_key="${CUDA_VISIBLE_DEVICES%%,*}"
-[[ "$gpu_key" =~ ^(0|[1-9][0-9]*|GPU-[A-Za-z0-9-]+|MIG-[A-Za-z0-9-]+(/[0-9]+/[0-9]+)?)$ ]] || { echo '[ERROR] Unsupported GPU selector for queue lock' >&2; exit 2; }
-command -v flock >/dev/null || { echo '[ERROR] flock is required for queue exclusivity' >&2; exit 125; }
-lock_dir="$PROJECT_DIR/logs/.seed_queue_locks"
-mkdir -p -- "$lock_dir"
-exec 9>"$lock_dir/gpu_${gpu_key//\//_}.lock"
-flock -n 9 || { echo "[ERROR] Another seed queue is active for GPU selector $gpu_key" >&2; exit 75; }
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
 # 每个队列项（即使 SEED 相同）创建独立实验目录，绝不加载上一项的训练权重。
 printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s save_last=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR" "$SAVE_LAST"

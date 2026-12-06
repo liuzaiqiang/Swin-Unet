@@ -126,7 +126,26 @@ out.square().mean().backward()
 grads = [p.grad for p in net.parameters() if p.grad is not None]
 assert grads and all(torch.isfinite(g).all().item() for g in grads) and any(g.abs().max().item() > 0 for g in grads)
 torch.cuda.synchronize()
-print("Synthetic model forward/backward PASS; pretrained and real data NOT tested")
+# Verify strict reload and evaluation path on synthetic data.
+import io
+from utils import calculate_metric_percase
+buf = io.BytesIO()
+torch.save(net.state_dict(), buf)
+buf.seek(0)
+net.load_state_dict(torch.load(buf, map_location="cpu"), strict=True)
+del buf, out, grads
+net.eval()
+with torch.no_grad():
+    pred = net(x)
+assert pred.shape == (1, 9, 224, 224) and torch.isfinite(pred).all()
+empty = np.zeros((2, 2, 2), dtype=np.uint8)
+nonempty = empty.copy()
+nonempty[0, 0, 0] = 1
+assert calculate_metric_percase(nonempty.copy(), empty.copy()) == (1.0, 0.0)
+assert calculate_metric_percase(empty.copy(), nonempty.copy()) == (0.0, 0.0)
+assert calculate_metric_percase(empty.copy(), empty.copy()) == (0.0, 0.0)
+assert calculate_metric_percase(nonempty.copy(), nonempty.copy()) == (1.0, 0.0)
+print("Synthetic forward/backward, strict reload, inference and author empty-mask rules PASS; pretrained and real data NOT tested")
 PY
 
 step 07_manifests

@@ -33,7 +33,7 @@ parser.add_argument('--output_dir', type=str, default=str(PROJECT_ROOT / 'model_
 parser.add_argument('--run_dir', type=str, default=None, help='unique directory reserved by launcher')
 parser.add_argument('--max_iterations', type=int,
                     default=30000, help='maximum epoch number to train')
-parser.add_argument("--save_last", type=int, choices=[0, 1], default=0,
+parser.add_argument("--save_last", type=int, choices=[0, 1], default=1,
                     help="save last.pth exactly once after all epochs complete")
 parser.add_argument('--max_epochs', type=int,
                     default=150, help='maximum epoch number to train')
@@ -129,6 +129,7 @@ if __name__ == "__main__":
         "online_test_observation": bool(args.synapse_online_eval_enabled),
         "formal_checkpoint_policy": "fixed_final_epoch" if args.save_last else "final_checkpoint_disabled",
         "save_last": args.save_last,
+        "metric_policy": "author_swin_unet_empty_v1",
         "requested_args": requested_args, "args": vars(args),
         "model_config_yaml": config.dump(),
         "manifest_sha256": manifest_hashes(args.list_dir),
@@ -138,6 +139,9 @@ if __name__ == "__main__":
     })
     net = ViT_seg(config, img_size=args.img_size, num_classes=args.num_classes).cuda()
     net.load_from(config)
+    from run_diagnostics import log_complexity, log_first_forward_stages
+    log_complexity(net, Path(args.output_dir))
+    log_first_forward_stages(net)
 
     # trainer = {'Synapse': trainer_synapse}
     trainer_synapse(args, net, args.output_dir)

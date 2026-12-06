@@ -49,14 +49,17 @@ class DiceLoss(nn.Module):
 def calculate_metric_percase(pred, gt, full_metrics=False, dice_only=False):
     pred[pred > 0] = 1
     gt[gt > 0] = 1
-    both = bool(pred.any() and gt.any())
-    empty = not pred.any() and not gt.any()
-    dice = float(metric.binary.dc(pred, gt)) if both else float(empty)
+    # 原作者 utils.py：假阳性（预测非空、GT空）Dice=1/HD95=0；
+    # 预测为空（包括双方空）Dice=0/HD95=0。此约定不代表通用临床评价标准。
+    pred_present, gt_present = bool(pred.any()), bool(gt.any())
+    both = pred_present and gt_present
+    dice = float(metric.binary.dc(pred, gt)) if both else float(pred_present and not gt_present)
     if dice_only:
         return dice
-    hd95 = float(metric.binary.hd95(pred, gt)) if both else float("nan")
+    hd95 = float(metric.binary.hd95(pred, gt)) if both else 0.0
     if full_metrics:
-        iou = float(metric.binary.jc(pred, gt)) if both else float(empty)
+        # IoU/ASSD 是扩展指标，原作者未定义空掩膜规则。
+        iou = float(metric.binary.jc(pred, gt)) if both else (0.0 if pred_present or gt_present else 1.0)
         asd = float(metric.binary.assd(pred, gt)) if both else float("nan")
         return dice, hd95, iou, asd
     return dice, hd95
