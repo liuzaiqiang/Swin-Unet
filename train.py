@@ -105,7 +105,7 @@ if __name__ == "__main__":
     check_splits(args.list_dir)
     if not Path(args.root_path).is_dir():
         raise FileNotFoundError(args.root_path)
-    if args.synapse_online_eval_enabled and not Path(args.volume_path).is_dir():
+    if not args.smoke_test and not Path(args.volume_path).is_dir():
         raise FileNotFoundError(args.volume_path)
     with file_load("pretrained_deserialize", str(config.MODEL.PRETRAIN_CKPT), report_success=False):
         if not config.MODEL.PRETRAIN_CKPT or not Path(config.MODEL.PRETRAIN_CKPT).is_file():

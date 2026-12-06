@@ -16,7 +16,8 @@ from torchvision import transforms
 from tqdm import tqdm
 
 from utils import DiceLoss
-from synapse_online_eval import OnlineTopN
+from synapse_online_eval import OnlineTopN, evaluate
+from synapse_topk import evaluated_checkpoint_name
 from run_metadata import persist_json
 from file_load_audit import log_batch_files
 from pathlib import Path
@@ -120,12 +121,18 @@ def trainer_synapse(args, model, snapshot_path):
                      epoch_num + 1, iter_num, optimizer.param_groups[0]["lr"],
                      time.perf_counter() - epoch_started)
         # 保留原作者非最终轮的固定间隔权重；最后一轮只能由 SAVE_LAST 控制。
+        full_metrics = observer.observe(epoch_num + 1, model) if observer is not None else None
         if epoch_num < max_epoch - 1 and epoch_num > int(max_epoch / 2) and (epoch_num + 1) % 50 == 0:
-            snapshot = os.path.join(snapshot_path, "epoch_{}.pth".format(epoch_num))
-            torch.save(model.state_dict(), snapshot)
+            if args.smoke_test:
+                filename = "epoch_{}.pth".format(epoch_num)
+            else:
+                if full_metrics is None:
+                    full_metrics, _ = evaluate(args, model, full=True)
+                filename = evaluated_checkpoint_name(epoch_num + 1, full_metrics, prefix="fixed")
+                persist_json(Path(snapshot_path) / (filename + ".metrics.json"), full_metrics)
+            snapshot = os.path.join(snapshot_path, filename)
+            OnlineTopN._save(model, Path(snapshot))
             logging.info("Saved fixed-epoch checkpoint: %s", snapshot)
-        if observer is not None:
-            observer.observe(epoch_num + 1, model)
         from synapse_topk import append_csv
         device = next(model.parameters()).device
         if device.type == "cuda":
@@ -164,8 +171,16 @@ def trainer_synapse(args, model, snapshot_path):
     writer.close()
     # 不放在 epoch 循环或 finally 中：异常退出不保存，不逐轮覆盖。
     if args.save_last:
-        snapshot = os.path.join(snapshot_path, "last.pth")
-        torch.save(model.state_dict(), snapshot)
+        if args.smoke_test:
+            last_name = "last.pth"
+        else:
+            if full_metrics is None:
+                full_metrics, _ = evaluate(args, model, full=True)
+            last_name = evaluated_checkpoint_name(max_epoch, full_metrics, prefix="last")
+        snapshot = os.path.join(snapshot_path, last_name)
+        OnlineTopN._save(model, Path(snapshot))
+        if not args.smoke_test:
+            persist_json(Path(snapshot_path) / "last.json", {"checkpoint": last_name, "epoch": max_epoch, "metrics": full_metrics})
         logging.info("LAST_CHECKPOINT_SAVED epoch=%d path=%s", max_epoch, snapshot)
     else:
         logging.info("LAST_CHECKPOINT_SKIPPED SAVE_LAST=0 epoch=%d", max_epoch)

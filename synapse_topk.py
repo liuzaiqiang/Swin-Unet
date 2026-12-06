@@ -57,3 +57,20 @@ def write_manifest(path, board, size, threshold):
                    "ranking_metric": "rank_dice", "metric_policy": "author_swin_unet_empty_v1", "entries": board},
                   stream, ensure_ascii=False, indent=2, allow_nan=False)
     os.replace(temp, path)
+
+
+SYNAPSE_ORGANS = (("Aorta","aorta"),("GB","gallbladder"),("KL","left kidney"),("KR","right kidney"),("Liver","liver"),("PC","pancreas"),("SP","spleen"),("SM","stomach"))
+
+def evaluated_checkpoint_name(epoch, metrics, prefix="epoch"):
+    if metrics["cases"] != 12 or len(metrics["per_class"]) != 8:
+        raise ValueError("Expected all 12 cases and eight organs")
+    base = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])[:-4]
+    if prefix != "epoch":
+        base = prefix + "_" + base
+    fields = []
+    for short, organ in SYNAPSE_ORGANS:
+        value = metrics["per_class"][organ][0]
+        if value is None or not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError("Invalid organ Dice: " + organ)
+        fields.append(f"{short}{value*100:.2f}")
+    return base + "_" + "_".join(fields) + ".pth"

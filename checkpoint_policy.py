@@ -14,7 +14,10 @@ def resolve_checkpoint(run_dir, run_config, explicit=None):
         # Compatibility with runs created before the SAVE_LAST switch existed.
         name = "epoch_{}.pth".format(args["max_epochs"] - 1)
     elif args["save_last"] == 1:
-        name = "last.pth"
+        index = Path(run_dir) / "last.json"
+        name = json.loads(index.read_text(encoding="utf-8"))["checkpoint"] if index.is_file() else "last.pth"
+        if Path(name).name != name:
+            raise ValueError("Invalid final checkpoint filename in last.json")
     elif args["save_last"] == 0:
         raise ValueError("SAVE_LAST=0: no final checkpoint; specify CHECKPOINT explicitly or train with SAVE_LAST=1")
     else:

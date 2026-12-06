@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader
 from datasets.dataset_synapse import Synapse_dataset
 from evaluation_guard import read_only_evaluation
 from synapse_topk import (append_csv, write_manifest, should_enter_topk,
-                          add_topk_entry, candidate_checkpoint_name)
+                          add_topk_entry, evaluated_checkpoint_name)
 from utils import test_single_volume
 from project_paths import OFFICIAL_CASES, ORGAN_NAMES
 from file_load_audit import log_batch_files
@@ -67,6 +67,7 @@ class OnlineTopN:
         self.root = Path(snapshot_path)
         self.board = []
         self.best = float("-inf")
+        self.best_name = None
         self.manifest = self.root / "synapse_topk_manifest.json"
         self.full_count = 0
         if args.synapse_topk_enabled:
@@ -85,9 +86,19 @@ class OnlineTopN:
         if not a.synapse_topk_enabled:
             # Match reference's disabled TopN mode, independent of optional final checkpoint.
             if dice > self.best:
+                metrics, full_elapsed = evaluate(a, model, full=True)
+                filename = evaluated_checkpoint_name(epoch, metrics, prefix="best")
+                self._save(model, self.root / filename)
+                index = self.root / "best.json"
+                tmp = index.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps({"checkpoint": filename, "epoch": epoch, "metrics": metrics}, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+                os.replace(tmp, index)
+                if self.best_name and self.best_name != filename:
+                    (self.root / self.best_name).unlink()
+                self.best_name = filename
                 self.best = dice
-                self._save(model, self.root / "best.pth")
-            return
+                return metrics
+            return None
         if not should_enter_topk(dice, self.board, a.synapse_topk_size, a.synapse_topk_dice_threshold):
             return
         metrics, full_elapsed = evaluate(a, model, full=True)
@@ -95,7 +106,7 @@ class OnlineTopN:
         append_csv(self.root / "synapse_evaluation_timing.csv", {"epoch": epoch, "phase": "candidate_dice_hd95", "elapsed_seconds": full_elapsed, "full_evaluation_count": self.full_count})
         if metrics["mean_dice"] is None or not np.isclose(dice, metrics["mean_dice"], rtol=0, atol=1e-10):
             raise RuntimeError("Dice-only/full evaluation mismatch; inspect determinism")
-        filename = candidate_checkpoint_name(epoch, metrics["mean_dice"], metrics["mean_hd95"])
+        filename = evaluated_checkpoint_name(epoch, metrics)
         path = self.root / filename
         if path.exists():
             raise FileExistsError(path)
@@ -116,6 +127,7 @@ class OnlineTopN:
             old.unlink()
             logging.info("TOPN_EVICT %s", old)
         logging.info("TOPN_SAVED epoch=%d %s full_count=%d", epoch, filename, self.full_count)
+        return metrics
 
     @staticmethod
     def _save(model, path):
