@@ -1,11 +1,22 @@
+# 该 YAML 覆盖 config.py 基础模型配置，实际加载时仍会保留基础文件中未被覆盖的字段。此文件只描述网络配置，不直接决定 SGD、损失权重、训练轮数或 Top-N 规则。
 MODEL:
+  # 网络类型标识为 Swin；具体层的构造见 SwinTransformerSys。
   TYPE: swin
+  # 模型名称描述 Tiny、patch4、window7、输入224的版本。
   NAME: swin_tiny_patch4_window7_224
+  # 最大 DropPath 概率0.2，底层按 block 深度构建从0到0.2的概率序列；训练时用于随机深度正则化，测试关闭。
   DROP_PATH_RATE: 0.2
+  # Swin 专属结构参数节点。
   SWIN:
+    # 最终使用 patch 扩展恢复图像分辨率；核心类默认亦为 expand_first。
     FINAL_UPSAMPLE: "expand_first"
+    # 初始 token 通道数96，四个编码尺度分别96/192/384/768。
     EMBED_DIM: 96
+    # 四级 encoder 各2个 Swin block；实际 decoder 从这个列表反向取深度。它覆盖 config.py 基础[2,2,6,2]。
     DEPTHS: [ 2, 2, 2, 2 ]
+    # 保留作者 YAML 中的 decoder 深度字段，但本分支 wrapper 未显式传入，核心实际使用 DEPTHS 的反向索引，不能仅修改本项就声称改变了解码层数。
     DECODER_DEPTHS: [ 2, 2, 2, 1]
+    # 四级 attention heads=3/6/12/24，各级每头32通道。
     NUM_HEADS: [ 3, 6, 12, 24 ]
+    # 局部窗口7×7，每窗口49 token，默认56/28/14/7网格均兼容。
     WINDOW_SIZE: 7
