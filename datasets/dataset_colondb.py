@@ -38,7 +38,6 @@ class ColonDBDataset:
             raise ValueError(f"{split}: unmatched images={sorted(images.keys()-masks.keys())[:10]}, "
                              f"unmatched masks={sorted(masks.keys()-images.keys())[:10]}")
         self.samples = [(images[k], masks[k]) for k in sorted(images)]
-        self.stems = set(images)
         self.manifest = hashlib.sha256(
             "".join(f"{i.name}\t{m.name}\n" for i, m in self.samples).encode()
         ).hexdigest()
@@ -81,14 +80,6 @@ class ColonDBDataset:
         image = np.asarray(image.resize((self.size, self.size), Image.BILINEAR), dtype=np.float32) / 255.
         image = ((image - MEAN) / STD).transpose(2, 0, 1).copy()
         return image, mask.astype(np.int64), image_path.stem + ".png"
-
-
-def check_disjoint(*datasets):
-    for i, first in enumerate(datasets):
-        for second in datasets[i+1:]:
-            overlap = first.stems & second.stems
-            if overlap:
-                raise ValueError(f"Overlapping {first.split}/{second.split} stems: {sorted(overlap)[:10]}")
 
 
 def binary_scores(prediction, target):
