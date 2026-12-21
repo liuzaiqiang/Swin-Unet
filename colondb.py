@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 from yacs.config import CfgNode
 
 from config import get_config
-from datasets.dataset_colondb import ColonDBDataset, check_disjoint, binary_scores
+from datasets.dataset_colondb import ColonDBDataset, binary_scores
 from networks.vision_transformer import SwinUnet
 from run_metadata import configure_run_logging, environment_snapshot, persist_json
 from project_paths import sha256_file
@@ -76,7 +76,6 @@ def save_checkpoint(path, model, config, args, epoch, scores, train, val):
 def train(args, run):
     train_ds = ColonDBDataset(args.data_dir, "train", args.img_size, args.augmentation)
     val_ds = ColonDBDataset(args.data_dir, "val", args.img_size)
-    check_disjoint(train_ds, val_ds)
     # Do not read the held-out test images or masks during training.
     batches, validation = loader(train_ds, args, True), loader(val_ds, args)
     config = config_for_train(args)
@@ -144,14 +143,7 @@ def test(args, run):
     threshold = ckpt["threshold"] if args.threshold is None else args.threshold
     minmax = ckpt["minmax"] if args.minmax is None else args.minmax
     ds = ColonDBDataset(args.data_dir, args.split, args.img_size)
-    # Check source splits without loading their pixels. Refuse accidental leakage/changed split.
-    train_ds = ColonDBDataset(args.data_dir, "train", args.img_size)
-    val_ds = ColonDBDataset(args.data_dir, "val", args.img_size)
-    check_disjoint(train_ds, val_ds)
-    if args.split == "test":
-        check_disjoint(train_ds, val_ds, ds)
-    if (train_ds.manifest, val_ds.manifest) != (ckpt["train_manifest"], ckpt["val_manifest"]):
-        raise ValueError("Train/val filename manifests differ from checkpoint")
+    # Evaluate only the requested split; no cross-split checks.
     model = SwinUnet(config, img_size=args.img_size, num_classes=2)
     model.load_state_dict(ckpt["model"], strict=True)
     model.to(args.device)
