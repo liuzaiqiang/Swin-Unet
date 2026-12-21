@@ -71,7 +71,7 @@ FILE_LOAD_OK 在对应读入、解析、校验或参数载入步骤真正完成�
 ```
 data/polyp/target/ColonDB/{train,val,test}/{images,masks}
 ```
-以项目根上四级为共同根，DATA_ROOT 指向包含 ColonDB 的 target，DATA_DIR 可以直接覆盖为 ColonDB 根。图像和掩膜严格按不区分大小写的 stem 配对；不同划分 stem 重叠时报错。训练只检查 train/val，独立 test 再检查 test 与 train/val 的交叉以及权重中保存的 train/val 文件名清单指纹。清单不是图像内容哈希，仍需确保跨划分无重复帧或患者泄漏。测试需要准备好的三个划分以完成防泄漏核验。
+以项目根上四级为共同根，DATA_ROOT 指向包含 ColonDB 的 target，DATA_DIR 可以直接覆盖为 ColonDB 根。图像和掩膜严格按不区分大小写的 stem 配对。不执行跨划分文件名重复或清单一致性校验；训练读取 train/val，独立验证或测试仅需指定划分。数据划分由用户负责。
 
 ```bash
 CONDA_BASE=/root/miniconda3 CONDA_ENV_PREFIX=/root/miniconda3/envs/swin_unet CUDA_VISIBLE_DEVICES=0 \
@@ -86,4 +86,4 @@ CHECKPOINT=/absolute/path/to/best.pth SPLIT=test CUDA_VISIBLE_DEVICES=0 SAVE_PNG
 
 单次训练：相同环境变量，SEED=2222 bash sh/start_train_colondb.sh。队列 TEST_AFTER_TRAIN=1 按原队列契约自动测试 last.pth（要求 SAVE_LAST=1）；如需按验证集 best.pth 做论文测试，建议训练队列完成后显式传入各 seed 的 best.pth，勿以 test 指标挑选 seed。TOPK_SIZE=0 关闭候选权重，不影响 best.pth；TOPK_DICE_THRESHOLD 为百分制，best 不受阈值限制。保存的 checkpoint 自带完整模型配置、验证分数和预处理阈值，独立测试严格加载，无需 ImageNet 权重。默认恢复 checkpoint 的阈值与 min-max 开关，可显式覆盖，但不得依据测试集调参。保存原始分辨率 0/255 二值 PNG 至 checkpoint 同级 test/时间戳_后缀/predictions，metrics.csv 为逐图 Dice/IoU（0~1），test_summary.json 为宏平均和追溯信息。SAVE_PNG=0 只评价。训练目录 model_pth/ColonDB/秒级时间戳_seedSEED，日志 logs/，PID/退出码由原背景监督器记录。ColonDB 不支持 Synapse 专用 SMOKE_TEST 参数，真实 GPU 冒烟仍需在服务器进行（MAX_EPOCHS=1、单独输出目录，使用实际准备数据或独立合成数据）。
 
-本次本地完成数据集合成样本、二值指标、泄漏/配对拦截、Python 语法、Shell 语法检查，以及模拟训练/测试进程下 Synapse 与 ColonDB 的 2222→3407→2222 队列回执和顺序检查；没有真实数据、CUDA 或 PyTorch 环境，不宣称真实训练测试已验收。
+本次本地完成数据集合成样本、二值指标、配对拦截、Python 语法、Shell 语法检查，以及模拟训练/测试进程下 Synapse 与 ColonDB 的 2222→3407→2222 队列回执和顺序检查；没有真实数据、CUDA 或 PyTorch 环境，不宣称真实训练测试已验收。
