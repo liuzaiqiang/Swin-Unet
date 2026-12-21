@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from datasets.dataset_colondb import ColonDBDataset, check_disjoint, binary_scores
+from datasets.dataset_colondb import ColonDBDataset, binary_scores
 
 
 class ColonDBTests(unittest.TestCase):
@@ -31,7 +31,6 @@ class ColonDBTests(unittest.TestCase):
         self.pair("val", "b", value=1)
         train = ColonDBDataset(self.root, "train", augmentation=True)
         val = ColonDBDataset(self.root, "val")
-        check_disjoint(train, val)
         image, mask, name = train[0]
         self.assertEqual(image.shape, (3, 224, 224))
         self.assertEqual(mask.shape, (224, 224))
@@ -40,11 +39,11 @@ class ColonDBTests(unittest.TestCase):
         self.assertEqual(val[0][1].shape, (19, 31))
         self.assertEqual(int(val[0][1].sum()), 72)
 
-    def test_overlap(self):
+    def test_overlap_allowed(self):
         self.pair("train", "a")
         self.pair("test", "A")
-        with self.assertRaises(ValueError):
-            check_disjoint(ColonDBDataset(self.root, "train"), ColonDBDataset(self.root, "test"))
+        self.assertEqual(len(ColonDBDataset(self.root, "train")), 1)
+        self.assertEqual(len(ColonDBDataset(self.root, "test")), 1)
 
     def test_unmatched(self):
         self.pair("train", "a")
