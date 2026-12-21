@@ -22,10 +22,10 @@ RUN_DIR=/实际训练目录 SAVE_PNG=1 bash sh/start_test_synapse.sh
 两份 sh/start_*_synapse.sh 的文件顶部也暴露 Conda 配置（训练入口另有 TopN 四项开关）；它们导出变量再委托根脚本。建议直接编辑常用的 sh/ 入口或命令行覆盖，不要分别维护两份不同默认值。正式测试计算四指标；在线候选仅计算 Dice/HD95，共享原作者 Dice/HD95 口径。恢复 Swin-Unet 原作者单侧空掩膜约定；跨模型比较需明确统一评价器。旧榜单采用不同规则，不可直接比较。新增 synapse_evaluation_timing.csv。
 
 ## 数据集范围（明确限制）
-当前分支仅适配 Synapse。在线 TopN、每轮12例评价、候选权重、排行榜、在线评价路径仅适用于 Synapse。ACDC及任何其他数据集不扩展、不加入TopN；训练入口、专用训练器、在线评价入口及实验路径函数均拒绝非Synapse调用。未来若另行适配其他数据集，应保留各自原作者协议，不复用Synapse在线榜单。
+当前分支支持 Synapse 和 ColonDB。原有 Synapse 专用训练器、18/12 协议和在线评价完全保留；ColonDB 使用独立入口和 train/val/test 固定划分，详见下文。ACDC 虽为原论文数据集，但当前分支仍未适配。
 
-## 多种子串行队列（仅 Synapse）
-参考 EMCAD 的 sh/run_seed_queue.sh，默认只训练，整个队列后台运行。不会自动扩展其他数据集。
+## 多种子串行队列（Synapse / ColonDB）
+参考 EMCAD 的 sh/run_seed_queue.sh，默认只训练，整个队列后台运行。以下 Synapse 示例仍然有效；ColonDB 示例见下方。
 ```bash
 bash sh/run_seed_queue.sh synapse 2222 3407 5678
 SAVE_LAST=1 TEST_AFTER_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 3407 5678
@@ -58,6 +58,32 @@ FILE_LOAD_OK 在对应读入、解析、校验或参数载入步骤真正完成�
 - 单次测试可用 `CHECKPOINT=/absolute/path/epoch_210_dice_84.23_hd95_18.45.pth bash sh/start_test_synapse.sh`，自动定位同级 config.json，输出仍在权重目录 test/ 下。
 - train.log 与 epoch_metrics.csv 记录每轮总耗时、显存及损失；不再记录每批 TensorBoard 曲线和图像。首次实际前向记录阶段；model_complexity.json 中作者 FLOPs 不是全网络 FLOPs。
 - 默认每轮 Dice，入榜候选才额外计算 HD95（不计算 IoU/ASSD）；最终测试日志列出病例、器官、汇总。
-- 当前仅适配 Synapse。
+- 当时仅适配 Synapse；2026-12-22 新增 ColonDB 独立入口。
 
 正式测试可加 SAVE_PREDICTION=0 SAVE_PNG=0 只计算指标，避免保存影像；日志输出切片推理进度、指标计算与保存阶段，test_summary.json 保存总体及逐器官结果。
+
+
+## 2026-12-22：ColonDB 独立适配
+
+原作者 README 列出 Synapse 和 ACDC，未提供 ColonDB 协议。本项目为 EMCAD 改进论文的可视化对比补充 ColonDB；网络/块、预训练镜像映射、Synapse 文件均不更改。训练只读取固定 train 和 val，验证集选择 best.pth 和 Top-N；测试不参与训练、阈值和模型选择。不自动划分、不复制数据。采用同一 EMCAD 研究分支的目录约定、RGB ImageNet 归一化、0/1 掩膜、原图尺寸评价和默认逐图概率 min-max 后 0.5 阈值（POLYP_MINMAX=0 可采用固定概率阈值；跨模型须统一）。Pillow 插值与增强在实现上不完全等同于 EMCAD/OpenCV；仅使用同步随机旋转/翻转，标签最近邻。Swin-T 仍为 224×224，输出两个类别 logits；原作者 SGD(momentum=.9, weight_decay=.0001)、0.4 CE + 0.6 Dice、poly LR；ColonDB 默认实际初始 LR=.01、batch=8、epochs=150、augmentation=1 是适配起点，不是原作者发表的 ColonDB 参数。不自动缩放 ColonDB 的 LR。
+
+目录：
+```
+data/polyp/target/ColonDB/{train,val,test}/{images,masks}
+```
+以项目根上四级为共同根，DATA_ROOT 指向包含 ColonDB 的 target，DATA_DIR 可以直接覆盖为 ColonDB 根。图像和掩膜严格按不区分大小写的 stem 配对；不同划分 stem 重叠时报错。训练只检查 train/val，独立 test 再检查 test 与 train/val 的交叉以及权重中保存的 train/val 文件名清单指纹。清单不是图像内容哈希，仍需确保跨划分无重复帧或患者泄漏。测试需要准备好的三个划分以完成防泄漏核验。
+
+```bash
+CONDA_BASE=/root/miniconda3 CONDA_ENV_PREFIX=/root/miniconda3/envs/swin_unet CUDA_VISIBLE_DEVICES=0 \
+DATA_ROOT="$(realpath ../../../../data/polyp/target)" PRETRAINED_WEIGHT="$(realpath ../../../../pretrained_pth/swin/swin_tiny_patch4_window7_224.pth)" \
+IMG_SIZE=224 BATCH_SIZE=8 MAX_EPOCHS=150 BASE_LR=0.01 NUM_WORKERS=8 AUGMENTATION=1 \
+TOPK_SIZE=6 TOPK_DICE_THRESHOLD=0 SAVE_LAST=1 POLYP_MINMAX=1 THRESHOLD=0.5 \
+TEST_AFTER_TRAIN=0 bash sh/run_seed_queue.sh colondb 2222 3407 5678
+
+CHECKPOINT=/absolute/path/to/best.pth SPLIT=val CUDA_VISIBLE_DEVICES=0 SAVE_PNG=1 bash sh/start_test_colondb.sh
+CHECKPOINT=/absolute/path/to/best.pth SPLIT=test CUDA_VISIBLE_DEVICES=0 SAVE_PNG=1 bash sh/start_test_colondb.sh
+```
+
+单次训练：相同环境变量，SEED=2222 bash sh/start_train_colondb.sh。队列 TEST_AFTER_TRAIN=1 按原队列契约自动测试 last.pth（要求 SAVE_LAST=1）；如需按验证集 best.pth 做论文测试，建议训练队列完成后显式传入各 seed 的 best.pth，勿以 test 指标挑选 seed。TOPK_SIZE=0 关闭候选权重，不影响 best.pth；TOPK_DICE_THRESHOLD 为百分制，best 不受阈值限制。保存的 checkpoint 自带完整模型配置、验证分数和预处理阈值，独立测试严格加载，无需 ImageNet 权重。默认恢复 checkpoint 的阈值与 min-max 开关，可显式覆盖，但不得依据测试集调参。保存原始分辨率 0/255 二值 PNG 至 checkpoint 同级 test/时间戳_后缀/predictions，metrics.csv 为逐图 Dice/IoU（0~1），test_summary.json 为宏平均和追溯信息。SAVE_PNG=0 只评价。训练目录 model_pth/ColonDB/秒级时间戳_seedSEED，日志 logs/，PID/退出码由原背景监督器记录。ColonDB 不支持 Synapse 专用 SMOKE_TEST 参数，真实 GPU 冒烟仍需在服务器进行（MAX_EPOCHS=1、单独输出目录，使用实际准备数据或独立合成数据）。
+
+本次本地完成数据集合成样本、二值指标、泄漏/配对拦截、Python 语法、Shell 语法检查，以及模拟训练/测试进程下 Synapse 与 ColonDB 的 2222→3407→2222 队列回执和顺序检查；没有真实数据、CUDA 或 PyTorch 环境，不宣称真实训练测试已验收。

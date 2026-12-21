@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synapse 多随机种子连续调度器。参考 EMCAD sh/run_seed_queue.sh，复用现有单次入口。
+# Synapse / ColonDB 多随机种子连续调度器。参考 EMCAD sh/run_seed_queue.sh，复用现有单次入口。
 # 默认训练队列整体后台运行，按顺序等待每个 seed 真实结束；不修改网络、TopN 或训练协议。
 # 启用严格模式；每个种子的非零退出通过显式 wait 分支处理，不让未处理错误悄悄忽略。
 set -euo pipefail
@@ -42,10 +42,11 @@ if [[ "${1:-}" == --worker ]]; then
     # 确认 worker 接收到的管理目录存在。
     [[ -d "$QUEUE_DIR" ]] || exit 2
 fi
-# 至少需要数据集名和一个随机种子；当前只支持 Synapse。
-if (( $# < 2 )) || [[ "${1,,}" != synapse ]]; then
-    echo 'Usage: bash sh/run_seed_queue.sh synapse <seed1> [seed2 ...]' >&2; exit 2
+# 至少需要数据集名和一个随机种子。
+if (( $# < 2 )) || [[ "${1,,}" != synapse && "${1,,}" != colondb ]]; then
+    echo 'Usage: bash sh/run_seed_queue.sh {synapse|colondb} <seed1> [seed2 ...]' >&2; exit 2
 fi
+dataset="${1,,}"
 # 删除数据集位置参数，剩余参数全是种子。
 shift
 # 训练入口会将 seed 传给 Python、NumPy、Torch。预检 NumPy uint32 范围，允许重复种子，按原始输入顺序逐项运行。
@@ -67,12 +68,12 @@ if (( ! worker )); then
     mkdir -p -- "$QUEUE_LOG_ROOT"
     QUEUE_LOG_ROOT="$(cd -- "$QUEUE_LOG_ROOT" && pwd)"
     # mktemp 生成带时间戳和随机后缀的队列目录，多个任务可并存。
-    QUEUE_DIR="$(mktemp -d "$QUEUE_LOG_ROOT/seed_queue_synapse_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
+    QUEUE_DIR="$(mktemp -d "$QUEUE_LOG_ROOT/seed_queue_${dataset}_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
     # 引入共用后台启动器及退出码监督逻辑。
     source "$PROJECT_DIR/background_job.bash"
     # 防止外部遗留的内部等待或回执变量影响队列外层的默认后台提交行为。
     # 启动整个队列 worker 到后台，JOB_WAIT_FOR_EXIT=0 使用户终端立即返回。队列内部单个训练阶段将另外使用等待模式。
-    JOB_WAIT_FOR_EXIT=0 JOB_RECEIPT_DIR= launch_background "$QUEUE_DIR/queue.log" "$QUEUE_DIR" bash "$SCRIPT_PATH" --worker "$QUEUE_DIR" synapse "${seeds[@]}"
+    JOB_WAIT_FOR_EXIT=0 JOB_RECEIPT_DIR= launch_background "$QUEUE_DIR/queue.log" "$QUEUE_DIR" bash "$SCRIPT_PATH" --worker "$QUEUE_DIR" "$dataset" "${seeds[@]}"
     # 外层启动器结束，后台队列继续运行。
     exit
 fi
@@ -84,7 +85,7 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 队列不接管 Conda：单次入口仍自动激活各自配置的环境，其他超参数完整继承。
 # 每个队列项（即使 SEED 相同）创建独立实验目录，绝不加载上一项的训练权重。
 # 打印种子顺序及队列开关，帮助确认实际执行计划。
-printf '[QUEUE] dataset=Synapse seeds=%s purpose=%s test_after_train=%s continue_on_error=%s save_last=%s\n' "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR" "$SAVE_LAST"
+printf '[QUEUE] dataset=%s seeds=%s purpose=%s test_after_train=%s continue_on_error=%s save_last=%s\n' "$dataset" "${seeds[*]}" "$RUN_PURPOSE" "$TEST_AFTER_TRAIN" "$CONTINUE_ON_ERROR" "$SAVE_LAST"
 # 创建 status.tsv 表头，记录每个阶段退出码和真实日志路径。
 printf 'run_timestamp\tseed\tphase\texit_code\trun_output\tlog_file\n' > "$QUEUE_DIR/status.tsv"
 # 记录当前活跃的启动器 PID，方便接收终止信号时转发。
@@ -153,14 +154,19 @@ for seed in "${seeds[@]}"; do
         run_timestamp="$(date +%Y%m%d_%H%M%S)"
     done
     # 先执行该种子的训练，并等待真实完成；只在成功时考虑后续测试。
-    if run_phase "$run_timestamp" "$seed" train bash "$PROJECT_DIR/sh/start_train_synapse.sh"; then
+    if run_phase "$run_timestamp" "$seed" train bash "$PROJECT_DIR/sh/start_train_${dataset}.sh"; then
         # 只有启用 TEST_AFTER_TRAIN 才自动进入独立测试。
         if [[ "$TEST_AFTER_TRAIN" == 1 ]]; then
             # 从训练收据读取真实输出目录，而不是搜索最近修改的权重。
             train_dir="$(cat "$QUEUE_DIR/run_${run_timestamp}_seed_${seed}/train/run_output")"
             # 固定最终轮次，不继承外部 CHECKPOINT 或训练切片 DATA_DIR。
             # 传入 RUN_DIR 自动解析 Last，清空 CHECKPOINT 避免继承旧权重；DATA_DIR 改为完整病例目录。
-            if run_phase "$run_timestamp" "$seed" test env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh"; then
+            if [[ "$dataset" == colondb ]]; then
+                test_command=(env CHECKPOINT="$train_dir/last.pth" SPLIT=test bash "$PROJECT_DIR/sh/start_test_colondb.sh")
+            else
+                test_command=(env RUN_DIR="$train_dir" CHECKPOINT= DATA_DIR="${VOLUME_PATH:-$PROJECT_DIR/../../../../data/Synapse/test_vol_h5}" bash "$PROJECT_DIR/sh/start_test_synapse.sh")
+            fi
+            if run_phase "$run_timestamp" "$seed" test "${test_command[@]}"; then
                 continue
             else rc=$?; fi
         else
